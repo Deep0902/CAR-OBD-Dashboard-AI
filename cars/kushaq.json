@@ -1,5 +1,6 @@
 {
  "id": "kushaq",
+ "default": true,
  "make": "Skoda",
  "short": "Kushaq",
  "logo": "skoda",

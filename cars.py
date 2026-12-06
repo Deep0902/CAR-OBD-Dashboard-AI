@@ -15,15 +15,32 @@ def load(cid):
         return json.load(f)
 
 
+def active_file():
+    """Where the chosen car is remembered. Replay mode points OBD_ACTIVE_FILE at its own file, so playing
+    back the sample drives (Creta / Swift) never changes the car used for the real, live dashboard."""
+    return os.environ.get("OBD_ACTIVE_FILE") or os.path.join(CARS, "active.txt")
+
+
+def default_id():
+    """The profile marked "default": true (e.g. the owner's own car), else the first one alphabetically."""
+    for cid in ids():
+        try:
+            if load(cid).get("default"):
+                return cid
+        except Exception:
+            pass
+    return (ids() or ["default"])[0]
+
+
 def active_id():
     try:
-        with open(os.path.join(CARS, "active.txt")) as f:
+        with open(active_file(), encoding="utf-8") as f:
             cid = f.read().strip()
         if cid in ids():
             return cid
     except Exception:
         pass
-    return (ids() or ["default"])[0]
+    return default_id()
 
 
 def active():
@@ -36,7 +53,7 @@ def active():
 def set_active(cid):
     if cid not in ids():
         raise ValueError(f"no car profile {cid!r}")
-    with open(os.path.join(CARS, "active.txt"), "w") as f:
+    with open(active_file(), "w", encoding="utf-8") as f:
         f.write(cid)
 
 

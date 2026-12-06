@@ -1827,8 +1827,11 @@ def main():
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(a.replay, work)
         os.environ["OBD_DATA_ROOT"] = work
-        if cars.active_id() not in [d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d))]:
-            cars.set_active(sorted(os.listdir(work))[0])
+        # Replay remembers its own car choice, so it never changes the car for the live dashboard.
+        os.environ["OBD_ACTIVE_FILE"] = os.path.join(work, "active.txt")
+        recorded = sorted(d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d)))
+        if cars.active_id() not in recorded:
+            cars.set_active(recorded[0])
         with STATE.lock:
             STATE.reset_for_car()
         READER = ReplayReader(STATE, work, a.replay_skip)

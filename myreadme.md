@@ -52,6 +52,10 @@ All commands are for **PowerShell**, run from `D:\Code\GitHub\CAR-OBD-Dashboard-
 2. Open <http://127.0.0.1:8327> in your browser.
 3. Stop it: press **Ctrl + C** in that PowerShell window.
 
+> `--replay` plays the **recorded sample drives** that come with the project (Hyundai Creta and
+> Suzuki Swift), so it always shows those cars. That's only a demo. For **your Kushaq**, use the
+> live steps in **1b** below. Replay no longer changes which car the live dashboard opens with.
+
 ---
 
 ## 1b. Laptop + car: live data from the Skoda Kushaq
@@ -115,6 +119,7 @@ connects while a program (the bridge) is using it.
 | The Hyundai module scan would probe Hyundai addresses (incl. ABS/airbag) on a Skoda | Skoda profile scans the engine computer only, read-only |
 | Windows text-encoding issues (`Â·` in the title; the CSV log crashed on `λ`, which restarted the session) | All files read/written as UTF-8 |
 | A Windows file-locking race made the dashboard think the Bluetooth link had dropped | It retries reading the bridge's status file before giving up |
+| Running `--replay` permanently switched the saved car to the Hyundai Creta, so the live dashboard opened as a Creta | Replay keeps its own car choice. `"default": true` in `cars/kushaq.json` makes the Kushaq the default, even on a fresh clone |
 
 ### Fuel price, and how fuel use is calculated
 
