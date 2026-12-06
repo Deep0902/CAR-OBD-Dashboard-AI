@@ -11,7 +11,7 @@ def ids():
 
 
 def load(cid):
-    with open(os.path.join(CARS, cid + ".json")) as f:
+    with open(os.path.join(CARS, cid + ".json"), encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -41,7 +41,7 @@ def set_active(cid):
 
 
 def save(profile):
-    with open(os.path.join(CARS, profile["id"] + ".json"), "w") as f:
+    with open(os.path.join(CARS, profile["id"] + ".json"), "w", encoding="utf-8") as f:
         json.dump(profile, f, indent=1, ensure_ascii=False)
 
 

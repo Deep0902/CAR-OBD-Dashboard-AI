@@ -1,0 +1,22 @@
+{
+ "id": "kushaq",
+ "make": "Skoda",
+ "short": "Kushaq",
+ "logo": "skoda",
+ "name": "Skoda Kushaq",
+ "variant": "1.0 TSI Petrol · Manual",
+ "year": 2026,
+ "engine": "EA211 1.0 TSI · 999 cc · 3 cylinders · turbo",
+ "battery": "Not recorded",
+ "fuel_tank": "50 litres",
+ "displacement_l": 0.999,
+ "volumetric_efficiency": 0.85,
+ "fuel_price": 111.0,
+ "currency": "₹",
+ "multi_pid": false,
+ "multi_pid_max_bytes": 7,
+ "match": {
+  "cal_prefix": "04C"
+ },
+ "source": "Engine computer: calibration ID 04C… (VW EA211 3-cylinder), name ECM-EngineControl; model year from VIN"
+}

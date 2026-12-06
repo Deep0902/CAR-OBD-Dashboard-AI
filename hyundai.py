@@ -72,13 +72,17 @@ NRC = {0x10: "general reject", 0x11: "service not supported", 0x12: "sub-functio
 
 # Per-make setup: which module addresses to try, which published definitions to use.
 SUZUKI_MODULES = [("7E0", "Engine control (ECM)")]
+# Skoda / VW group: engine computer only. Hyundai's address list must not be used here: on VW cars
+# those addresses can belong to other modules (ABS, airbag), and probing those can store faults.
+SKODA_MODULES = [("7E0", "Engine control (ECM)")]
 MAKES = {"Hyundai": {"modules": MODULES, "defs": "hyundai_pids.json"},
-         "Suzuki": {"modules": SUZUKI_MODULES, "defs": "suzuki_pids.json"}}
+         "Suzuki": {"modules": SUZUKI_MODULES, "defs": "suzuki_pids.json"},
+         "Skoda": {"modules": SKODA_MODULES, "defs": "skoda_pids.json"}}   # no published defs yet: identification and trouble-code reads only
 
 
 def load_defs(fname="hyundai_pids.json"):
     try:
-        with open(os.path.join(HERE, fname)) as f:
+        with open(os.path.join(HERE, fname), encoding="utf-8") as f:
             return json.load(f)["pids"]
     except Exception:
         return []

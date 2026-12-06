@@ -20,7 +20,7 @@ What it collects
 
 Never sent: Mode 04 (clear codes / reset monitors) or anything else that writes to the car.
 """
-import argparse, csv, json, logging, math, os, queue, random, re, socket, threading, time, traceback
+import argparse, csv, json, logging, math, os, queue, random, re, socket, sys, threading, time, traceback
 from collections import deque
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -226,14 +226,14 @@ class Trip:
 
     def load_fill(self):
         try:
-            with open(self.FILL_FILE) as f:
+            with open(self.FILL_FILE, encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             return {"since": None, "est_l": 0.0, "km": 0.0, "history": []}
 
     def save_fill(self):
         try:
-            with open(self.FILL_FILE, "w") as f:
+            with open(self.FILL_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.fill, f, indent=1)
         except Exception:
             pass
@@ -316,7 +316,7 @@ class Trip:
             except Exception:
                 traceback.print_exc()
         try:
-            with open(self.FILE, "w") as f:
+            with open(self.FILE, "w", encoding="utf-8") as f:
                 json.dump(dict(self.d, active=False, ended=self.ended), f, indent=1)
         except Exception:
             pass
@@ -324,7 +324,7 @@ class Trip:
     def load_last(self):
         """Show the last finished trip after a restart, until a new trip starts."""
         try:
-            with open(self.FILE) as f:
+            with open(self.FILE, encoding="utf-8") as f:
                 d = json.load(f)
             self.ended, self.active = d.pop("ended"), False
             d.pop("active", None)
@@ -560,14 +560,20 @@ class CarReader(threading.Thread):
         self.switch_pending = True
 
     def bridge(self):
-        try:
-            with open(BRIDGE_STATUS) as f:
-                b = json.load(f)
-            if time.time() - b.get("updated", 0) > 10:
-                b["state"] = "not running"
-            return b
-        except Exception:
-            return None
+        # On Windows a read can fail at the instant the bridge replaces the file, so retry
+        # briefly before concluding the bridge is gone (one failed read used to drop the session).
+        for attempt in range(5):
+            try:
+                with open(BRIDGE_STATUS, encoding="utf-8") as f:
+                    b = json.load(f)
+                if time.time() - b.get("updated", 0) > 10:
+                    b["state"] = "not running"
+                return b
+            except FileNotFoundError:
+                return None
+            except Exception:
+                time.sleep(0.05)
+        return None
 
     def wait_for_bridge(self):
         if not self.port.startswith("socket://"):
@@ -612,15 +618,56 @@ class CarReader(threading.Thread):
         orig = iface.send_and_parse
         s = self.s
 
+        def matcher(cmd):
+            try:
+                svc = int(cmd[:2], 16)
+                pids = bytes.fromhex(cmd[2:].decode()) if svc in (0x01, 0x02, 0x06, 0x09) else b""
+            except ValueError:
+                return lambda m: True
+            if svc == 0x02:
+                pids = pids[:1]                        # 02 <pid> <frame>: only the PID is echoed
+            return lambda m: bool(m.data) and m.data[0] == svc + 0x40 and (not pids or (len(m.data) > 1 and m.data[1] in pids))
+
+        send_lines = getattr(iface, "_ELM327__send", None)
+        protocol = getattr(iface, "_ELM327__protocol", None)
+
         def logged(cmd):
             t = time.time()
-            msgs = orig(cmd)
+            lines = None
+            if send_lines is not None and protocol is not None:
+                lines = send_lines(cmd)
+                msgs = protocol(lines)
+            else:
+                msgs = orig(cmd)
+            if lines and cmd[:2] in (b"01", b"02", b"03", b"06", b"07", b"09", b"0A"):
+                # python-obd joins every line from one ECU into a single message. If a stray single-frame
+                # reply (for another device's request) arrives together with ours, that "message" fails to
+                # assemble and BOTH are dropped (~35% of requests on a Skoda Kushaq). When nothing usable
+                # came out, parse each line on its own and keep the ones that answer this request.
+                want = matcher(cmd)
+                if not any(want(m) for m in msgs or []):
+                    hex_lines = [l for l in lines if l.replace(" ", "") and all(ch in "0123456789ABCDEFabcdef" for ch in l.replace(" ", ""))]
+                    if len(hex_lines) > 1:
+                        rescued = [m for l in hex_lines for m in protocol([l]) if want(m)]
+                        if rescued:
+                            with s.lock:
+                                s.add_raw(cmd.decode(errors="replace") + " (mixed with a stray reply, recovered)", hex_lines, 0)
+                            msgs = rescued
             if msgs and cmd[:2] in (b"01", b"02", b"03", b"06", b"07", b"09", b"0A"):
                 good = [m for m in msgs if not (m.data and m.data[0] == 0x7F)]
                 if len(good) != len(msgs):
                     with s.lock:
                         s.add_raw(cmd.decode(errors="replace") + " (refused, ignored)", [m.raw() for m in msgs if m not in good], 0)
-                msgs = good
+                # Keep only replies that echo this request's service (and PID). Another device on the car's
+                # network (e.g. a telematics unit) can make the ECU answer someone else's question, and
+                # python-obd decodes the first message it gets: a stray "41 05" would be shown as RPM.
+                want = matcher(cmd)
+                mine = [m for m in good if want(m)]
+                if len(mine) != len(good):
+                    with s.lock:
+                        s.add_raw(cmd.decode(errors="replace") + " (stray reply from another request, ignored)",
+                                  [m.raw() for m in good if m not in mine], 0)
+                msgs = mine
             ms = round((time.time() - t) * 1000)
             rx = []
             for m in msgs or []:
@@ -691,12 +738,18 @@ class CarReader(threading.Thread):
         found = set()
         base = 0
         while base <= maxpid:
-            msgs = self.raw_msgs(f"{mode:02X}{base:02X}")
             bits = 0
-            for m in msgs or []:
-                d = m.data
-                if len(d) >= 6 and d[0] == mode + 0x40 and d[1] == base:
-                    bits |= int.from_bytes(bytes(d[2:6]), "big")
+            # A missed answer here means no live data at all for the whole session, so ask again
+            # a couple of times before giving up (seen on a Skoda Kushaq: one empty reply to 0100).
+            for attempt in range(3):
+                msgs = self.raw_msgs(f"{mode:02X}{base:02X}")
+                for m in msgs or []:
+                    d = m.data
+                    if len(d) >= 6 and d[0] == mode + 0x40 and d[1] == base:
+                        bits |= int.from_bytes(bytes(d[2:6]), "big")
+                if bits or base:
+                    break
+                time.sleep(0.3)
             if not bits:
                 break
             for i in range(32):
@@ -741,8 +794,11 @@ class CarReader(threading.Thread):
                 sup.append({"mode": 9, "pid": pid, "name": f"INFO_09_{pid:02X}", "desc": "Vehicle information (raw)", "polled": True, "note": ""})
 
         # Multi-PID requests (CAN only): up to 6 PIDs per request.
+        # A car profile can turn this off with "multi_pid": false. On the Skoda Kushaq the adapter
+        # missed ~40% of multi-PID replies (empty after ~150 ms) and sometimes hung on them.
         self.multi = False
-        if str(self.c.protocol_id()) in ("6", "7", "8", "9") and len(self.live_cmds) >= 2:
+        if (car_profile().get("multi_pid", True) and str(self.c.protocol_id()) in ("6", "7", "8", "9")
+                and len(self.live_cmds) >= 2):
             a, b = self.live_cmds[0], self.live_cmds[1]
             got = self.multi_query([a, b])
             self.multi = len(got) == 2
@@ -894,12 +950,28 @@ class CarReader(threading.Thread):
                 i += 1 + n
         return out
 
+    def multi_batches(self, cmds):
+        """Split multi-PID requests: at most 6 PIDs each. If the car profile sets "multi_pid_max_bytes",
+        also keep each reply within that many bytes (7 = one CAN frame). Some ELM327 clones hang for good
+        when a multi-PID reply spans several CAN frames (seen on a Skoda Kushaq: 4+ PIDs never answered)."""
+        limit = car_profile().get("multi_pid_max_bytes")
+        batches, cur, size = [], [], 1                       # reply starts with the 0x41 byte
+        for c in cmds:
+            need = 1 + (c.bytes - 2)                          # PID echo + its data bytes
+            if cur and (len(cur) == 6 or (limit and size + need > limit)):
+                batches.append(cur)
+                cur, size = [], 1
+            cur.append(c)
+            size += need
+        if cur:
+            batches.append(cur)
+        return batches
+
     def read(self, cmds):
         results = {}
         multi_ok = [c for c in cmds if c.bytes > 2] if self.multi else []
         singles = [c for c in cmds if c not in multi_ok]
-        for i in range(0, len(multi_ok), 6):
-            batch = multi_ok[i:i + 6]
+        for batch in self.multi_batches(multi_ok):
             got = self.multi_query(batch)
             results.update(got)
             for c in batch:
@@ -911,7 +983,7 @@ class CarReader(threading.Thread):
 
     def open_csv(self):
         path = os.path.join(LOGDIR, time.strftime("drive-%Y%m%d-%H%M%S.csv"))
-        self.csv_f = open(path, "w", newline="")
+        self.csv_f = open(path, "w", newline="", encoding="utf-8")
         self.csv = csv.writer(self.csv_f)
         self.csv.writerow(["timestamp", "pid", "value", "unit"])
         with self.s.lock:
@@ -1041,7 +1113,7 @@ class CarReader(threading.Thread):
             import re_learn
             self.learner = re_learn.Learner()
         try:
-            with open(self.modules_file(), "w") as f:
+            with open(self.modules_file(), "w", encoding="utf-8") as f:
                 json.dump(mods, f, indent=1, default=str)
         except Exception:
             pass
@@ -1057,7 +1129,7 @@ class CarReader(threading.Thread):
 
     def load_modules(self):
         try:
-            with open(self.modules_file()) as f:
+            with open(self.modules_file(), encoding="utf-8") as f:
                 mods = json.load(f)
         except Exception:
             return False
@@ -1489,8 +1561,8 @@ class ReplayReader(CarReader):
         d = cars.car_dir()
         with self.s.lock:
             self.s.reset_for_car()
-        h = json.load(open(os.path.join(d, "health.json")))
-        mods = json.load(open(os.path.join(d, "modules.json")))
+        h = json.load(open(os.path.join(d, "health.json"), encoding="utf-8"))
+        mods = json.load(open(os.path.join(d, "modules.json"), encoding="utf-8"))
         with self.s.lock:
             v = h.get("vehicle", {})
             v["profile"] = car_profile()
@@ -1519,7 +1591,7 @@ class ReplayReader(CarReader):
         obd = self.obd
         path = os.path.join(cars.car_dir(), "drive.csv")
         rows = []
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             r = csv.reader(f)
             next(r, None)
             for ts, name, val, unit in r:
@@ -1742,6 +1814,13 @@ def main():
                     help="play back recorded drives from this folder (default: sample_data/)")
     ap.add_argument("--replay-skip", type=float, default=0, help="seconds to skip into the recorded drive")
     a = ap.parse_args()
+    # Windows consoles default to a legacy code page: printing a name like "lambda (λ)" would raise and
+    # end the car session. Replace unprintable characters instead.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
     if a.replay:
         import shutil
         work = os.path.join(LOGDIR, "replay")             # play from a copy so the samples never change
