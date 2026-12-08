@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard-demo",
+      "runtimeExecutable": "D:/Code/GitHub/CAR-OBD-Dashboard-AI/.venv/Scripts/python.exe",
+      "runtimeArgs": ["obd_dashboard.py", "--demo"],
+      "cwd": "D:/Code/GitHub/CAR-OBD-Dashboard-AI",
+      "port": 8327
+    }
+  ]
+}

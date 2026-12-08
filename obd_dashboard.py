@@ -27,7 +27,7 @@ from urllib.parse import urlparse, parse_qs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import cars
-LOGDIR = os.path.join(HERE, "logs")
+LOGDIR = cars.LOGS                                      # logs/ next to the code, or under OBD_DATA_DIR (Android app)
 BRIDGE_STATUS = os.path.join(LOGDIR, "bridge_status.json")
 os.makedirs(LOGDIR, exist_ok=True)
 
@@ -507,7 +507,9 @@ class CarReader(threading.Thread):
             if v is not None and v >= WAKE_VOLTS:
                 print(f"engine start detected ({v} V)", flush=True)
                 return
-            for _ in range(PARK_POLL_S * 2):
+            # A bridge app we don't control can't send its own keep-alive, and ELM327 clones drop an idle
+            # Bluetooth link after ~10 s: check the (adapter-only) voltage more often in that case.
+            for _ in range((5 if self.external_bridge else PARK_POLL_S) * 2):
                 if self.switch_pending or self.wake_now:
                     break
                 time.sleep(0.5)
@@ -544,11 +546,11 @@ class CarReader(threading.Thread):
 
     def init_car(self):
         """(Re)load everything that belongs to the active car profile."""
-        import re_learn
         self.mfr_targets, self.learner, self.switch_pending = [], None, False
         with self.s.lock:
             self.s.reset_for_car()
         try:
+            import re_learn                          # needs numpy; live data must work even without it
             self.learner = re_learn.Learner()
             self.run_learner()
         except Exception:
@@ -559,7 +561,16 @@ class CarReader(threading.Thread):
         print(f"car profile -> {cid} ({why})", flush=True)
         self.switch_pending = True
 
+    # Set by --external-bridge: Bluetooth is handled by another app (e.g. an Android "Bluetooth to TCP"
+    # bridge on the phone) that serves the adapter on the TCP port but writes no bridge_status.json.
+    external_bridge = False
+
     def bridge(self):
+        if self.external_bridge:
+            # No status file to read: report the bridge as up and let the connection itself tell us
+            # whether the adapter is reachable (connect errors -> back off and retry).
+            return {"state": "up", "external": True, "link_generation": 0, "updated": time.time(),
+                    "device": "external bridge app", "tcp_port": self.port.rsplit(":", 1)[-1]}
         # On Windows a read can fail at the instant the bridge replaces the file, so retry
         # briefly before concluding the bridge is gone (one failed read used to drop the session).
         for attempt in range(5):
@@ -1725,6 +1736,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(trips.load(u.path.rsplit("/", 1)[1])))
             except Exception:
                 return self.send(404, '{"error":"no such trip"}')
+        if u.path == "/api/export":
+            # Everything this phone/laptop has recorded (trips, drive logs, fuel calibration, car
+            # settings) as one zip, for backing up or moving to another device.
+            import io, zipfile
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for root in [cars.LOGS] + ([cars.USER_CARS] if cars.USER_CARS != cars.CARS else []):
+                    base = os.path.dirname(root)
+                    for d, _, files in os.walk(root):
+                        for fn in files:
+                            if fn.endswith(".tmp") or fn == "bridge_status.json":
+                                continue
+                            full = os.path.join(d, fn)
+                            try:
+                                z.write(full, os.path.relpath(full, base))
+                            except OSError:
+                                pass
+            data = buf.getvalue()
+            name = time.strftime(f"{cars.active_id()}-obd-data-%Y%m%d-%H%M.zip")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            return self.wfile.write(data)
         if u.path == "/api/csv":
             with STATE.lock:
                 p = STATE.conn.get("csv")
@@ -1765,6 +1801,21 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/wake":
             READER.wake_now = True
             return self.send(200, '{"ok":true}')
+        if u.path == "/api/car/settings":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                changes = json.loads(self.rfile.read(n) or b"{}")
+                changes = {k: v for k, v in changes.items() if k in cars.EDITABLE}
+                p = cars.update_settings(cars.active_id(), changes)
+            except ValueError as e:
+                return self.send(400, json.dumps({"error": str(e)}))
+            with STATE.lock:                       # apply now: no restart, the running trip re-prices
+                t = STATE.trip
+                t.price, t.cur = float(p.get("fuel_price", t.price)), p.get("currency", t.cur)
+                t.disp = float(p.get("displacement_l", t.disp * 1000)) / 1000.0
+                STATE.vehicle["profile"] = p
+                STATE.bump()
+            return self.send(200, json.dumps({"ok": True, "profile": p}))
         if u.path == "/api/car":
             cid = qs.get("id", [""])[0]
             try:
@@ -1813,6 +1864,9 @@ def main():
     ap.add_argument("--replay", nargs="?", const=os.path.join(HERE, "sample_data"), default=None,
                     help="play back recorded drives from this folder (default: sample_data/)")
     ap.add_argument("--replay-skip", type=float, default=0, help="seconds to skip into the recorded drive")
+    ap.add_argument("--external-bridge", action="store_true",
+                    help="the socket:// port is served by another app (e.g. an Android Bluetooth-to-TCP bridge) "
+                         "that writes no bridge_status.json: connect directly and retry on errors")
     a = ap.parse_args()
     # Windows consoles default to a legacy code page: printing a name like "lambda (λ)" would raise and
     # end the car session. Replace unprintable characters instead.
@@ -1837,6 +1891,8 @@ def main():
         READER = ReplayReader(STATE, work, a.replay_skip)
     else:
         READER = DemoReader(STATE) if a.demo else CarReader(STATE, a.port, a.baud)
+        if a.external_bridge and isinstance(READER, CarReader):
+            READER.external_bridge = True
     READER.start()
     srv = ThreadingHTTPServer(("127.0.0.1", a.http), Handler)
     srv.daemon_threads = True

@@ -122,7 +122,8 @@ def load(tid):
 def backfill(start, end, summary=None):
     """Rebuild a trip's 1-second series from the dashboard's CSV logs."""
     rows = []
-    for p in glob.glob(os.path.join(HERE, "logs", "drive-*.csv")):
+    import cars
+    for p in glob.glob(os.path.join(cars.LOGS, "drive-*.csv")):
         with open(p, encoding="utf-8") as f:
             r = csv.reader(f)
             next(r, None)

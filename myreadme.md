@@ -331,13 +331,45 @@ To turn the SSH server off: `pkill sshd` in Termux.
 
 ---
 
-## 6. Next: connecting to the car (not done yet)
+## 6. Phone app: "Kushaq OBD" (Android)
 
-Termux can't open the ELM327's Bluetooth link directly. The plan: an Android app that
-bridges Bluetooth to a local network port, then point the dashboard at that port:
+A real Android app in the `android/` folder. It does on the phone what the laptop does with two
+windows: a Bluetooth bridge to the OBDII adapter, plus the same Python dashboard (embedded with
+Chaquopy), shown full screen. No Termux needed.
 
-```bash
-python obd_dashboard.py --port socket://127.0.0.1:35000
+What's inside:
+
+| Part | File | Does |
+|---|---|---|
+| Bluetooth bridge | `android/app/src/main/java/com/carobd/kushaq/BluetoothBridge.java` | Java copy of `bt_bridge_win.py`: connects to the paired `OBDII`, keep-alive, reconnects, serves `127.0.0.1:35000` |
+| Background service | `ObdService.java` | Keeps the bridge + dashboard running with the screen off; notification with **Stop** |
+| Screen | `MainActivity.java` | Asks for permissions, shows `http://127.0.0.1:8327` |
+| Python start | `android/app/src/main/python/android_boot.py` | Runs `obd_dashboard.py --port socket://127.0.0.1:35000` |
+
+The dashboard `.py` files, `dashboard.html` and `cars/*.json` are copied from the repo root into
+the app on every build, so edits to the dashboard are picked up by rebuilding.
+
+### Use it in the car
+
+1. Phone Bluetooth settings: pair **OBDII** (PIN `1234`) once.
+2. Ignition on (engine on for live data).
+3. Open **Kushaq OBD**. First launch: allow **Nearby devices** and **Notifications**.
+   First start takes ~30 s (unpacks Python).
+4. Close it: notification → **Stop**. (Back button only hides it; it keeps logging the trip.)
+
+Trips, CSVs and logs on the phone: `Android/data/com.carobd.kushaq/files/logs/`.
+If the dashboard fails to start, the error is in `.../files/logs/app_error.txt`.
+
+### Build and install (laptop, phone on USB)
+
+One-time tools (already installed on this laptop): JDK 23, Android SDK at `C:\Android\sdk`,
+Gradle at `C:\Android\gradle-8.11.1`, Python 3.12 (`py -3.12`).
+
+```powershell
+cd D:\Code\GitHub\CAR-OBD-Dashboard-AI\android
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-23"
+C:\Android\gradle-8.11.1\bin\gradle.bat assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-To be tested when the car is available.
+Phone logs while testing: `adb logcat -s ObdBridge ObdService python.stdout python.stderr`

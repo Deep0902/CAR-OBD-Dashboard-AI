@@ -19,5 +19,27 @@
  "match": {
   "cal_prefix": "04C"
  },
- "source": "Engine computer: calibration ID 04C… (VW EA211 3-cylinder), name ECM-EngineControl; model year from VIN"
+ "source": "Engine computer: calibration ID 04C… (VW EA211 3-cylinder), name ECM-EngineControl; model year from VIN",
+ "variants": [
+  {
+   "label": "1.0 TSI Petrol · Manual",
+   "engine": "EA211 1.0 TSI · 999 cc · 3 cylinders · turbo",
+   "displacement_l": 0.999
+  },
+  {
+   "label": "1.0 TSI Petrol · Automatic",
+   "engine": "EA211 1.0 TSI · 999 cc · 3 cylinders · turbo",
+   "displacement_l": 0.999
+  },
+  {
+   "label": "1.5 TSI Petrol · Manual",
+   "engine": "EA211 evo 1.5 TSI · 1498 cc · 4 cylinders · turbo",
+   "displacement_l": 1.498
+  },
+  {
+   "label": "1.5 TSI Petrol · DSG Automatic",
+   "engine": "EA211 evo 1.5 TSI · 1498 cc · 4 cylinders · turbo",
+   "displacement_l": 1.498
+  }
+ ]
 }
