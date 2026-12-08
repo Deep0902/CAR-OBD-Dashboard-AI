@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -87,6 +88,10 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Saving " + name + " to Downloads", Toast.LENGTH_SHORT).show();
             }
         });
+        // window.KushaqApp.reconnect(): the dashboard's Refresh button restarts the Bluetooth link too.
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public void reconnect() { ObdService.reconnectAdapter(); }
+        }, "KushaqApp");
         setContentView(web);
         showLoading();
 

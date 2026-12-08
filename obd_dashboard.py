@@ -594,8 +594,10 @@ class CarReader(threading.Thread):
             with self.s.lock:
                 self.s.conn["bridge"] = b
                 if not b or b.get("state") != "up":
+                    # The bridge's own reason (Bluetooth off, adapter not paired, no answer...) is what the
+                    # owner needs to see; no bridge at all means the app's Bluetooth service isn't running.
                     self.s.conn.update(status="waiting for bluetooth",
-                                       error=None if b else "OBD Bridge.app is not running. Start it with ./start.sh")
+                                       error=(b.get("last_error") if b else "The Bluetooth service is not running"))
                     self.s.bump()
             if b and b.get("state") == "up":
                 self.bridge_gen = b.get("link_generation")
@@ -1696,6 +1698,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def send_file(self, data, ctype, name):
+        b = data.encode("utf-8-sig") if isinstance(data, str) else data      # BOM: Excel reads ₹ and · right
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
+
     def do_GET(self):
         u = urlparse(self.path)
         qs = parse_qs(u.query)
@@ -1730,6 +1742,17 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/trips":
             import trips
             return self.send(200, json.dumps(trips.index()))
+        if u.path == "/api/trips.csv":
+            import trips
+            return self.send_file(trips.summary_csv(), "text/csv; charset=utf-8",
+                                  time.strftime(f"{cars.active_id()}-trips-%Y%m%d.csv"))
+        if u.path.startswith("/api/trips/") and u.path.endswith(".csv"):
+            import trips
+            tid = u.path.rsplit("/", 1)[1][:-4]
+            try:
+                return self.send_file(trips.trip_csv(tid), "text/csv; charset=utf-8", f"trip-{os.path.basename(tid)}.csv")
+            except Exception:
+                return self.send(404, '{"error":"no such trip"}')
         if u.path.startswith("/api/trips/"):
             import trips
             try:
@@ -1800,6 +1823,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, '{"ok":true}')
         if u.path == "/api/wake":
             READER.wake_now = True
+            return self.send(200, '{"ok":true}')
+        if u.path == "/api/reconnect":
+            # Manual "Refresh": drop the OBD session (the read loop reconnects within a few seconds)
+            # and wake parked mode. On the phone the app also restarts the Bluetooth link itself.
+            READER.wake_now = True
+            if hasattr(READER, "drop_obd"):           # demo/replay readers have no live connection
+                READER.drop_obd()
+                with STATE.lock:
+                    STATE.conn.update(status="reconnecting", error=None)
+                    STATE.bump()
             return self.send(200, '{"ok":true}')
         if u.path == "/api/car/settings":
             try:

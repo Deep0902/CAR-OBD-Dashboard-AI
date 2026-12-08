@@ -52,8 +52,27 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .switch i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--surface);transition:left .2s}
 body.tech .switch i{background:var(--ink)}
 body.tech .switch i::after{left:14px}
-.banner{margin:16px 0 0;padding:12px 16px;border:1px solid var(--ink);border-radius:12px;background:var(--surface);display:none;gap:10px;align-items:flex-start}
+.banner{margin:16px 0 0;padding:14px 16px;border:1px solid var(--ink);border-radius:12px;background:var(--surface);display:none;gap:10px 16px;align-items:center;flex-wrap:wrap}
 .banner.show{display:flex}
+.banner-msg{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:3px;line-height:1.45}
+.banner-msg b{font-size:15px}
+.banner-msg span{color:var(--ink-2);font-size:14px;overflow-wrap:anywhere}
+.banner-actions{display:flex;gap:8px;flex-wrap:wrap;flex:0 0 auto}
+/* adapter fault screen */
+.fault{position:fixed;inset:0;z-index:60;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;padding:16px;overflow:auto}
+.fault.show{display:flex}
+.fault-box{background:var(--surface);border:1px solid var(--line-2);border-radius:18px;max-width:560px;width:100%;padding:24px 22px;box-shadow:0 20px 60px rgba(0,0,0,.35);margin:auto}
+.fault-ic{width:52px;height:52px;border-radius:50%;border:3px solid var(--ink);display:flex;align-items:center;justify-content:center;font:800 28px var(--sans);margin-bottom:14px}
+.fault-box h2{margin:0 0 6px;font-size:22px;letter-spacing:-.02em}
+.fault-box p{margin:0 0 14px;color:var(--ink-2)}
+.fault-box ol{margin:0 0 14px;padding-left:20px;display:flex;flex-direction:column;gap:7px;font-size:14px}
+.fault-box .detail{font:12px var(--mono);color:var(--muted);overflow-wrap:anywhere;margin-bottom:16px}
+.fault-box .acts{display:flex;gap:10px;flex-wrap:wrap}
+.fault-box .acts .btn{flex:1 1 140px;justify-content:center;padding:11px 14px;font-size:14px}
+.icon-btn .ico{font-size:15px;line-height:1}
+.spin .ico{display:inline-block;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hist-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 
 /* gauges */
 .hero{display:grid;grid-template-columns:1.25fr 1.25fr 1fr 1fr;gap:14px;margin:20px 0 8px}
@@ -302,8 +321,10 @@ img,svg,canvas{max-width:100%}
   .bar{flex-wrap:wrap;height:auto;gap:8px 10px;padding-top:8px;padding-bottom:8px}
   .logo{width:36px;height:23px}
   .brand{flex:1 1 120px;min-width:0}.brand b{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .pill{padding:5px 10px;font-size:12px}
-  #themeBtn{order:1}
+  .pill{padding:5px 10px;font-size:12px;min-width:0;max-width:46vw}
+  .pill span:last-child{overflow:hidden;text-overflow:ellipsis}
+  .bar .icon-btn{padding:8px 11px}
+  #themeBtn{order:1}#refreshAllBtn{order:1}
   .bar .spacer{display:none}
   #carSel{order:2;flex:1 1 38%;min-width:0}
   #tripBtn{order:3;flex:1 1 30%;justify-content:center}
@@ -367,12 +388,13 @@ img,svg,canvas{max-width:100%}
     <div class="spacer"></div>
     <button class="btn primary" id="tripBtn" style="font-size:14px;padding:9px 16px">Start trip</button>
     <a class="btn" href="/api/csv" title="Download everything recorded this session (CSV)"><span class="lg-only">Download data</span><span class="sm-only">CSV</span></a>
-    <button class="btn" id="themeBtn" aria-label="Switch light or dark">Theme</button>
+    <button class="btn icon-btn" id="refreshAllBtn" title="Reconnect to the car and reload the data" aria-label="Refresh"><span class="ico">↻</span><span class="lg-only">Refresh</span></button>
+    <button class="btn icon-btn" id="themeBtn" aria-label="Switch light or dark" title="Light or dark"><span class="ico">◐</span><span class="lg-only">Theme</span></button>
   </div>
 </header>
 
 <main class="wrap">
-  <div class="banner" id="banner"><b id="bannerTitle"></b><span id="bannerText"></span><span class="spacer"></span><button class="btn" id="wakeBtn" hidden>Check now</button></div>
+  <div class="banner" id="banner" role="status"><div class="banner-msg"><b id="bannerTitle"></b><span id="bannerText"></span></div><div class="banner-actions"><button class="btn" id="wakeBtn" hidden>Check now</button><button class="btn" id="bannerRetry" hidden>Reconnect</button></div></div>
 
   <div class="hero">
     <div class="card gauge" id="g-rpm"></div>
@@ -388,11 +410,11 @@ img,svg,canvas{max-width:100%}
   </div>
 
   <nav class="tabs" id="tabs">
+    <button data-tab="car">My car</button>
     <button data-tab="live" class="on">Live readings<span class="ct" id="ctLive"></span></button>
     <button data-tab="trip">Mileage &amp; trip</button>
     <button data-tab="history">Past trips<span class="ct" id="ctTrips"></span></button>
     <button data-tab="health">Health check<span class="ct" id="ctHealth"></span></button>
-    <button data-tab="car">My car</button>
     <button data-tab="decode">Hidden <span class="mk">Hyundai</span> data<span class="ct" id="ctDecode"></span></button>
     <button data-tab="hood">Under the hood</button>
   </nav>
@@ -417,6 +439,7 @@ img,svg,canvas{max-width:100%}
 
   <!-- PAST TRIPS -->
   <section class="pane" id="pane-history">
+    <div class="hist-tools"><a class="btn primary" href="/api/trips.csv" download>Export all trips (CSV)</a><span class="hint">One row per trip: date, distance, fuel, mileage, cost, speeds.</span></div>
     <div class="hist"><div id="tripList"></div><div id="tripDetail"><div class="card panel empty">Pick a trip.</div></div></div>
   </section>
 
@@ -455,7 +478,7 @@ img,svg,canvas{max-width:100%}
     <div class="card panel" style="margin-top:14px">
       <h3>Export your data <button class="i" data-title="Export your data" data-text="Saves a copy of what the dashboard recorded. On the phone app you choose the folder and file name. Nothing is deleted from the app.">i</button></h3>
       <div class="exports">
-        <div class="exp"><b>Everything (ZIP)</b><span class="sub">All past trips, drive logs, fuel calibration and car settings. Good for backups.</span><a class="btn primary" href="/api/export" download>Export all data</a></div>
+        <div class="exp"><b>Everything (ZIP)</b><span class="sub">All past trips, drive logs, fuel calibration and car settings. Good for backups. (Single trips: Past trips tab.)</span><a class="btn primary" href="/api/export" download>Export all data</a></div>
         <div class="exp"><b>This drive (CSV)</b><span class="sub">Every reading from the current session, one row per value. Opens in Excel / Sheets.</span><a class="btn" href="/api/csv" download>Export this drive</a></div>
       </div>
     </div>
@@ -537,6 +560,23 @@ img,svg,canvas{max-width:100%}
   </div>
   </section>
 </main>
+
+<div class="fault" id="fault" role="alertdialog" aria-modal="true" aria-labelledby="faultTitle">
+  <div class="fault-box">
+    <div class="fault-ic">!</div>
+    <h2 id="faultTitle">Can't reach the OBD adapter</h2>
+    <p>There might be a fault with the car's OBD port or the Bluetooth connection to the adapter.</p>
+    <ol>
+      <li>Check the adapter is pushed fully into the OBD port (under the dashboard, driver's side) and its light is on.</li>
+      <li>Turn the ignition ON or start the engine.</li>
+      <li>Make sure Bluetooth is on and the adapter is paired in the phone's Bluetooth settings.</li>
+      <li>Close other OBD apps (such as Car Scanner): the adapter talks to one app at a time.</li>
+      <li>Still nothing? Unplug the adapter for 10 seconds, plug it back in, then tap <b>Try again</b>. If it never connects, the adapter or the OBD port may be faulty.</li>
+    </ol>
+    <div class="detail" id="faultDetail"></div>
+    <div class="acts"><button class="btn primary" id="faultRetry">Try again</button><button class="btn" id="faultClose">Close</button></div>
+  </div>
+</div>
 
 <div class="wrap"><footer><span>Read-only: this dashboard only listens. It never changes, resets or clears anything in the car.</span><span class="tech-only" id="footTech"></span></footer></div>
 
@@ -1138,7 +1178,7 @@ function renderTripDetail(){
     h.longest_stop && h.longest_stop.value > 0 && ["Longest stop, engine running", dur(h.longest_stop.value), rel(h.longest_stop.at)],
     h.stops != null && ["Stop-and-go", `${h.stops} full stop${h.stops === 1 ? "" : "s"}`, ""],
   ].filter(Boolean);
-  $("tripDetail").innerHTML = `<div class="th"><div><h3>${fmtDate(d.started)}, ${fmtTime(d.started)}</h3><div class="sub">${dur(d.ended - d.started)} · ${fmtTime(d.started)} to ${fmtTime(d.ended)}</div></div></div>
+  $("tripDetail").innerHTML = `<div class="th"><div><h3>${fmtDate(d.started)}, ${fmtTime(d.started)}</h3><div class="sub">${dur(d.ended - d.started)} · ${fmtTime(d.started)} to ${fmtTime(d.ended)}</div></div><a class="btn" href="/api/trips/${encodeURIComponent(d.id)}.csv" download>Export this trip</a></div>
     <div class="ttiles">${tile("Distance", (s.distance_km ?? 0).toFixed(1), "km")}${tile("Fuel", s.fuel_l != null ? (s.fuel_l < 1 ? Math.round(s.fuel_l * 1000) : s.fuel_l.toFixed(2)) : "—", s.fuel_l < 1 ? "ml" : "L")}${tile("Cost", cur + (s.cost != null ? Math.round(s.cost) : "—"), "")}${tile("Mileage", s.avg_kmpl != null ? s.avg_kmpl.toFixed(1) : "—", "km/L")}
       ${tile("Top speed", Math.round(s.max_speed || 0), "km/h")}${tile("Highest rpm", Math.round(s.max_rpm || 0).toLocaleString(), "")}${tile("Standing still", dur(s.idle_s || 0), "")}${tile("Moving", dur(s.moving_s || 0), "")}</div>
     <div class="card panel" style="margin-top:12px"><h3>The drive, second by second <span class="sub">hover or drag across any chart</span></h3><div id="charts">${CHARTS.map(c => `<div class="chart"><div class="ch">${c.label}<span data-read="${c.k}"></span></div><canvas data-k="${c.k}"></canvas></div>`).join("")}<div class="hint" id="chartTime" style="margin-top:8px"></div></div></div>
@@ -1269,7 +1309,7 @@ function renderConn(c){
   const ok = c.status === "connected";
   $("dot").className = "dot" + (ok ? " on" : " pulse");
   const parked = c.status === "parked";
-  $("connText").textContent = c.demo ? "Demo data" : c.replay ? "Replay · recorded drive" : ok ? (c.focus_until ? "Live · decoding" : "Live") : parked ? `Parked${c.voltage ? " · " + Number(c.voltage).toFixed(1) + " V" : ""}` : c.status === "waiting for bluetooth" ? "Connecting to adapter…" : c.status === "starting" ? "Starting…" : "Reconnecting…";
+  $("connText").textContent = c.demo ? "Demo data" : c.replay ? "Replay · recorded drive" : ok ? (c.focus_until ? "Live · decoding" : "Live") : parked ? `Parked${c.voltage ? " · " + Number(c.voltage).toFixed(1) + " V" : ""}` : c.status === "waiting for bluetooth" ? "Connecting to OBD adapter…" : c.status === "starting" ? "Starting…" : "Reconnecting…";
   $("connMeta").textContent = ok ? [c.protocol, c.elm_version, c.pids_per_sec ? c.pids_per_sec + " values/s" : null, c.cycle_ms ? c.cycle_ms + " ms/cycle" : null, c.bridge ? "BT gen " + c.bridge.link_generation : null].filter(Boolean).join(" · ") : (c.error || "");
   let title = "", text = "";
   if (parked){
@@ -1278,10 +1318,16 @@ function renderConn(c){
       : "Waiting for the engine to start. Only the battery voltage is checked every 15 seconds, so the car's computers can sleep. The dashboard reconnects by itself when you start the engine.";
   } else if (!ok && c.status !== "starting"){
     title = "Not connected.";
-    text = /ignition/i.test(c.error || "") ? "Turn the key to ON or start the engine." : /not running/i.test(c.error || "") ? "Start the Bluetooth bridge (OBD Bridge.app)." : "Reconnecting to the car automatically. Make sure the adapter is plugged in and the ignition is on.";
+    text = /ignition/i.test(c.error || "") ? "Turn the key to ON or start the engine."
+      : /bluetooth is off/i.test(c.error || "") ? "Bluetooth is off. Turn it on and the app connects by itself."
+      : /permission/i.test(c.error || "") ? "The app isn't allowed to use Bluetooth. Allow 'Nearby devices' for Kushaq OBD in Android settings."
+      : /no paired/i.test(c.error || "") ? "No OBD adapter is paired. Pair it in the phone's Bluetooth settings (PIN is usually 1234)."
+      : "Reconnecting to the car automatically. Make sure the OBD adapter is plugged in and the ignition is on.";
   }
   $("banner").classList.toggle("show", !!title); $("bannerTitle").textContent = title; $("bannerText").textContent = text;
   $("wakeBtn").hidden = !parked;
+  $("bannerRetry").hidden = !title || parked;
+  checkFault(c, parked);
   $("footTech").textContent = c.csv ? "Logging to " + c.csv : "";
 }
 // ------------------------------------------------------------------ car settings
@@ -1317,6 +1363,30 @@ $("carForm").onsubmit = async (e) => {
   } catch(err){ $("saveMsg").className = "err"; $("saveMsg").textContent = err.message; }
   $("saveCar").disabled = false;
 };
+// ------------------------------------------------------------------ refresh + adapter fault screen
+async function refreshAll(){
+  const b = $("refreshAllBtn"); b.classList.add("spin"); b.disabled = true;
+  try { if (window.KushaqApp && KushaqApp.reconnect) KushaqApp.reconnect(); } catch(e){}     // phone: restart Bluetooth link
+  try { await fetch("/api/reconnect", {method:"POST"}); } catch(e){}
+  faultSince = null; faultDismissed = false; $("fault").classList.remove("show");
+  setTimeout(() => location.reload(), 1500);
+}
+$("refreshAllBtn").onclick = refreshAll;
+$("bannerRetry").onclick = refreshAll;
+$("faultRetry").onclick = refreshAll;
+$("faultClose").onclick = () => { faultDismissed = true; $("fault").classList.remove("show"); };
+const FAULT_AFTER_S = 45;          // how long the adapter may be unreachable before the fault screen shows
+let faultSince = null, faultDismissed = false;
+function checkFault(c, parked){
+  const unreachable = !c.demo && !c.replay && (
+    c.status === "waiting for bluetooth" || c.status === "reconnecting" || c.status === "connecting" ||
+    (parked && /not reachable/.test(c.parked_note || "")));
+  if (!unreachable){ faultSince = null; faultDismissed = false; $("fault").classList.remove("show"); return; }
+  if (faultSince == null) faultSince = Date.now();
+  $("faultDetail").textContent = c.error ? "Details: " + c.error : "";
+  if (!faultDismissed && Date.now() - faultSince > FAULT_AFTER_S * 1000) $("fault").classList.add("show");
+}
+
 let carsLoaded = false;
 async function loadCars(){
   try {

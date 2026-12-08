@@ -119,6 +119,57 @@ def load(tid):
         return json.load(f)
 
 
+# ---- exports (Past trips tab) ----
+SUMMARY_COLS = [("distance_km", "Distance (km)"), ("fuel_l", "Fuel (L)"), ("avg_kmpl", "Mileage (km/L)"),
+                ("cost", "Cost"), ("avg_speed", "Average speed (km/h)"), ("max_speed", "Top speed (km/h)"),
+                ("max_rpm", "Highest rpm"), ("idle_s", "Idling (s)"), ("moving_s", "Moving (s)")]
+
+
+def _csv(rows):
+    import io
+    buf = io.StringIO()
+    csv.writer(buf).writerows(rows)
+    return buf.getvalue()
+
+
+def _when(t):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) if t else ""
+
+
+def summary_csv():
+    """One row per past trip."""
+    rows = [["Trip", "Started", "Ended", "Duration (min)"] + [h for _, h in SUMMARY_COLS] + ["Currency"]]
+    for t in index():
+        s = t.get("summary") or {}
+        dur = round((t["ended"] - t["started"]) / 60, 1) if t.get("ended") and t.get("started") else ""
+        hl = t.get("highlights") or {}
+        vals = []
+        for k, _ in SUMMARY_COLS:
+            v = s.get(k)
+            if v is None and k == "max_speed":
+                v = (hl.get("top_speed") or {}).get("value")
+            if v is None and k == "avg_speed" and s.get("moving_s"):
+                v = round(s.get("distance_km", 0) / (s["moving_s"] / 3600), 1)
+            if v is None and k == "max_rpm":
+                v = (hl.get("max_rpm") or {}).get("value")
+            vals.append("" if v is None else v)
+        rows.append([t["id"], _when(t.get("started")), _when(t.get("ended")), dur] + vals + [s.get("currency", "")])
+    return _csv(rows)
+
+
+def trip_csv(tid):
+    """One trip, second by second (the same series the trip charts use)."""
+    d = load(tid)
+    ser = d.get("series") or {}
+    t = ser.get("t") or []
+    names = [k for k in SERIES if k in ser]
+    rows = [["time", "seconds"] + names]
+    t0 = t[0] if t else 0
+    for i, ti in enumerate(t):
+        rows.append([_when(ti), round(ti - t0, 1)] + ["" if ser[k][i] is None else ser[k][i] for k in names])
+    return _csv(rows)
+
+
 def backfill(start, end, summary=None):
     """Rebuild a trip's 1-second series from the dashboard's CSV logs."""
     rows = []

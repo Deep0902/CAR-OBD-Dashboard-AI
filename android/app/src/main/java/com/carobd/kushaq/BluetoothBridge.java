@@ -68,6 +68,7 @@ public class BluetoothBridge implements Runnable {
     private long bytesTx, bytesRx;
     private int generation, reconnects, stalls;
     private volatile String summary = "Starting";
+    private volatile boolean retryNow;
 
     public BluetoothBridge(Context ctx, File logsDir) {
         this.ctx = ctx.getApplicationContext();
@@ -144,28 +145,43 @@ public class BluetoothBridge implements Runnable {
                 || ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** The paired adapter: named OBDII, else any paired device whose name looks like an OBD adapter. */
+    private static final String[] ADAPTER_HINTS = {"OBD", "ELM", "V-LINK", "VLINK", "VGATE", "ICAR", "KONNWEI",
+            "VEEPEAK", "CARISTA", "SCAN", "OBDLINK", "BAFX", "KIWI"};
+
+    /**
+     * Which paired device is the OBD adapter. No adapter name is hard-coded: the one that worked last
+     * time (remembered by address) wins, else any paired device whose name looks like an OBD adapter.
+     */
     @SuppressLint("MissingPermission")
     private BluetoothDevice findAdapter(BluetoothAdapter adapter) {
         Set<BluetoothDevice> paired = adapter.getBondedDevices();
         if (paired == null) return null;
+        String last = ctx.getSharedPreferences("bridge", Context.MODE_PRIVATE).getString("last_address", null);
         BluetoothDevice guess = null;
         for (BluetoothDevice d : paired) {
-            String n = d.getName() == null ? "" : d.getName().trim();
-            if (n.equalsIgnoreCase("OBDII")) return d;
-            String u = n.toUpperCase(Locale.ROOT);
-            if (guess == null && (u.contains("OBD") || u.contains("ELM") || u.contains("V-LINK") || u.contains("VLINK")
-                    || u.contains("VGATE") || u.contains("ICAR") || u.contains("KONNWEI"))) {
-                guess = d;
+            if (d.getAddress().equals(last)) return d;
+            String u = d.getName() == null ? "" : d.getName().toUpperCase(Locale.ROOT);
+            for (String h : ADAPTER_HINTS) {
+                if (guess == null && u.contains(h)) guess = d;
             }
         }
         return guess;
     }
 
+    /** Drop the Bluetooth link now and reconnect straight away (the dashboard's Refresh button). */
+    public void reconnect() {
+        backoffMs = 1000;
+        retryNow = true;
+        closeLink();
+        put("last_error", null);
+        summary = "Reconnecting to the OBD adapter…";
+        writeStatus();
+    }
+
     @SuppressLint("MissingPermission")
     private void openLink() throws Exception {
         if (!hasConnectPermission()) {
-            throw new IllegalStateException("Bluetooth permission not granted: open the app and allow 'Nearby devices'");
+            throw new IllegalStateException("Bluetooth permission not granted: allow 'Nearby devices' for the app");
         }
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
@@ -173,14 +189,14 @@ public class BluetoothBridge implements Runnable {
         if (!adapter.isEnabled()) throw new IllegalStateException("Bluetooth is off: turn it on");
         BluetoothDevice dev = findAdapter(adapter);
         if (dev == null) {
-            throw new IllegalStateException("No paired OBD adapter. Pair 'OBDII' in Android Bluetooth settings (PIN 1234)");
+            throw new IllegalStateException("No paired OBD adapter found. Pair it in the phone's Bluetooth settings");
         }
         put("state", "connecting");
-        put("device", dev.getName());
-        put("address", dev.getAddress());
-        summary = "Connecting to " + dev.getName() + "…";
+        put("device", "OBD adapter");
+        put("address", null);
+        summary = "Connecting to the OBD adapter…";
         writeStatus();
-        Log.i(TAG, "connecting to " + dev.getName() + " " + dev.getAddress());
+        Log.i(TAG, "connecting to the paired OBD adapter");
 
         BluetoothSocket s = null;
         int channel = -1;
@@ -199,7 +215,7 @@ public class BluetoothBridge implements Runnable {
                 channel = 1;
             } catch (IOException second) {
                 closeQuietly(s);
-                throw new IOException("could not connect to " + dev.getName() + ": " + second.getMessage(), second);
+                throw new IOException("could not open a Bluetooth link to the OBD adapter (is it powered and in range?)", second);
             }
         }
         synchronized (btLock) {
@@ -222,7 +238,7 @@ public class BluetoothBridge implements Runnable {
         }
         if (!ok) {
             closeLink();
-            throw new IOException("link opened but adapter did not answer ATI (got '" + reply.trim() + "')");
+            throw new IOException("the OBD adapter connected but did not answer");
         }
         tx.clear();                                  // anything a client sent before the link was ready
         String ident = reply.replace("\r", " ").replace(">", "").replace("ATI", "").trim();
@@ -234,7 +250,8 @@ public class BluetoothBridge implements Runnable {
         put("since", System.currentTimeMillis() / 1000.0);
         put("last_error", null);
         put("adapter", ident);
-        summary = "Connected to " + dev.getName() + " (" + ident + ")";
+        summary = "Connected to the OBD adapter";
+        ctx.getSharedPreferences("bridge", Context.MODE_PRIVATE).edit().putString("last_address", dev.getAddress()).apply();
         writeStatus();
         Log.i(TAG, "link up: " + ident + " generation " + generation);
     }
@@ -416,6 +433,7 @@ public class BluetoothBridge implements Runnable {
                     Log.w(TAG, "connect failed: " + why);
                     down(why);
                     tx.clear();
+                    retryNow = false;
                     sleep(Math.max(backoffMs, 3000));    // the adapter needs a moment after a dropped link
                     backoffMs = Math.min(backoffMs * 2, 15000);
                     continue;
@@ -477,7 +495,7 @@ public class BluetoothBridge implements Runnable {
 
     private void sleep(long ms) {
         long end = System.currentTimeMillis() + ms;
-        while (running && System.currentTimeMillis() < end) {
+        while (running && !retryNow && System.currentTimeMillis() < end) {
             try { Thread.sleep(100); } catch (InterruptedException e) { return; }
         }
     }

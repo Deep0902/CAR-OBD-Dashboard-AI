@@ -1,6 +1,24 @@
+# Python (the OBD engine, run inside the app; run it on a laptop only for UI work: --demo)
 .venv/
 __pycache__/
+*.pyc
+
+# What the dashboard records when run locally
 logs/
-OBD Bridge.app/
 cars/active.txt
+
+# Android build output, local SDK path, built apps
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# Editors / OS
+.idea/
+*.iml
+.vscode/
 .DS_Store
+Thumbs.db
+.claude/settings.local.json

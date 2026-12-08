@@ -44,6 +44,13 @@ public class ObdService extends Service {
     static volatile String pythonError;
 
     private BluetoothBridge bridge;
+    private static volatile ObdService current;
+
+    /** Called from the dashboard's Refresh button (via MainActivity's JavaScript bridge). */
+    static void reconnectAdapter() {
+        ObdService s = current;
+        if (s != null && s.bridge != null) s.bridge.reconnect();
+    }
     private PowerManager.WakeLock wake;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
@@ -79,6 +86,7 @@ public class ObdService extends Service {
         wake.acquire();
 
         bridge = new BluetoothBridge(this, logs);
+        current = this;
         Thread b = new Thread(bridge, "bt-bridge");
         b.setDaemon(true);
         b.start();
@@ -186,6 +194,7 @@ public class ObdService extends Service {
 
     @Override
     public void onDestroy() {
+        current = null;
         ui.removeCallbacks(refresher);
         if (bridge != null) bridge.stop();
         if (wake != null && wake.isHeld()) wake.release();

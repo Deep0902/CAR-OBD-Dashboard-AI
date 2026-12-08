@@ -11,8 +11,8 @@ android {
         applicationId = "com.carobd.kushaq"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         ndk {
             // OnePlus 5 and nearly every phone from the last 8 years. Add "armeabi-v7a" for very old phones.
             abiFilters += listOf("arm64-v8a")
@@ -32,6 +32,11 @@ android {
     }
 }
 
+dependencies {
+    // Android Auto: the in-car screen is built from Google's car templates (see CarDashService).
+    implementation("androidx.car.app:app:1.4.0")
+}
+
 chaquopy {
     defaultConfig {
         version = "3.12"
@@ -43,12 +48,12 @@ chaquopy {
     }
 }
 
-// Copy the dashboard from the repository root into the app, so the app always ships the same code
-// that runs on the laptop. The app unpacks these to its storage at start (see ObdService).
+// The OBD engine (Python) and the dashboard screen live at the repository root; they are copied into
+// the app on every build. The app unpacks them to its storage at start (see ObdService).
 val copyDashboard by tasks.registering(Sync::class) {
     from(rootDir.parentFile) {
-        include("*.py", "dashboard.html", "*_pids.json", "cars/*.json")
-        exclude("bt_bridge.py", "bt_bridge_win.py", "re_offline.py")   // macOS / Windows / offline tools
+        include("obd_dashboard.py", "cars.py", "trips.py", "re_learn.py", "hyundai.py",
+                "dashboard.html", "*_pids.json", "cars/*.json")
     }
     into(layout.buildDirectory.dir("generated/obdAssets/obd"))
 }
