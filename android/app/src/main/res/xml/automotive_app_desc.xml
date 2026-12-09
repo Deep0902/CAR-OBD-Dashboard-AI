@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- template: the Car App Library screen (CarDashService), shown when installed from Google Play.
+     media: the readings as a media source (ObdMediaService), shown for APK installs with
+     Android Auto's "Unknown sources" developer setting on. -->
 <automotiveApp>
     <uses name="template" />
+    <uses name="media" />
 </automotiveApp>

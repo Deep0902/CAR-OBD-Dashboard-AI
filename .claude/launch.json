@@ -7,6 +7,14 @@
       "runtimeArgs": ["obd_dashboard.py", "--demo"],
       "cwd": "D:/Code/GitHub/CAR-OBD-Dashboard-AI",
       "port": 8327
+    },
+    {
+      "name": "dashboard-demo-scratch",
+      "runtimeExecutable": "D:/Code/GitHub/CAR-OBD-Dashboard-AI/.venv/Scripts/python.exe",
+      "runtimeArgs": ["obd_dashboard.py", "--demo", "--http", "8328"],
+      "cwd": "D:/Code/GitHub/CAR-OBD-Dashboard-AI",
+      "env": {"OBD_DATA_DIR": "C:/Users/deept/AppData/Local/Temp/claude/b7cddec6b88700d3/cef9de80-3df4-4e5f-b2ed-bdd3edbcb1b7/scratchpad/data18", "PYTHONIOENCODING": "utf-8"},
+      "port": 8328
     }
   ]
 }

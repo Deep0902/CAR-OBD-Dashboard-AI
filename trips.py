@@ -119,10 +119,30 @@ def load(tid):
         return json.load(f)
 
 
+def delete(tid):
+    """Remove a trip from Past trips. The file is moved to trips/deleted/ (not erased), so a backup
+    copy stays in the app's files; it no longer shows anywhere in the app or on Android Auto."""
+    import re
+    tid = os.path.basename(str(tid))
+    if not re.fullmatch(r"[0-9A-Za-z_-]{1,40}", tid):
+        raise ValueError("bad trip id")
+    src = os.path.join(tdir(), tid + ".json")
+    if not os.path.isfile(src):
+        raise FileNotFoundError(tid)
+    bin_ = os.path.join(tdir(), "deleted")
+    os.makedirs(bin_, exist_ok=True)
+    dst = os.path.join(bin_, tid + ".json")
+    if os.path.exists(dst):                       # deleted before (re-imported since): keep both copies
+        dst = os.path.join(bin_, f"{tid}-{int(time.time())}.json")
+    os.replace(src, dst)
+    return True
+
+
 # ---- exports (Past trips tab) ----
 SUMMARY_COLS = [("distance_km", "Distance (km)"), ("fuel_l", "Fuel (L)"), ("avg_kmpl", "Mileage (km/L)"),
                 ("cost", "Cost"), ("avg_speed", "Average speed (km/h)"), ("max_speed", "Top speed (km/h)"),
-                ("max_rpm", "Highest rpm"), ("idle_s", "Idling (s)"), ("moving_s", "Moving (s)")]
+                ("max_rpm", "Highest rpm"), ("idle_s", "Idling (s)"), ("moving_s", "Moving (s)"),
+                ("engine_s", "Engine running (s)")]
 
 
 def _csv(rows):
@@ -152,9 +172,159 @@ def summary_csv():
                 v = round(s.get("distance_km", 0) / (s["moving_s"] / 3600), 1)
             if v is None and k == "max_rpm":
                 v = (hl.get("max_rpm") or {}).get("value")
+            if v is None and k == "engine_s" and (s.get("idle_s") is not None or s.get("moving_s") is not None):
+                v = round((s.get("idle_s") or 0) + (s.get("moving_s") or 0))
             vals.append("" if v is None else v)
         rows.append([t["id"], _when(t.get("started")), _when(t.get("ended")), dur] + vals + [s.get("currency", "")])
     return _csv(rows)
+
+
+# ---- import (Past trips → Import trips) ----
+# Reads the file "Export all trips (CSV)" writes. Columns are matched by name, in any order; only
+# Started and Distance (km) are required. Existing trips are never changed: a trip whose id or start
+# time is already saved is skipped as a duplicate.
+IMPORT_MAX_ROWS = 5000
+_NUM_LIMITS = {"distance_km": 5000, "fuel_l": 500, "avg_kmpl": 100, "cost": 1e7, "avg_speed": 400,
+               "max_speed": 400, "max_rpm": 12000, "idle_s": 7 * 86400, "moving_s": 7 * 86400, "engine_s": 7 * 86400}
+_DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
+                 "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M")
+
+
+def _norm(h):
+    return " ".join((h or "").replace("\ufeff", "").strip().lower().split())
+
+
+def _parse_when(v):
+    v = (v or "").strip()
+    for f in _DATE_FORMATS:
+        try:
+            return time.mktime(time.strptime(v, f))
+        except ValueError:
+            continue
+    raise ValueError(f"date/time '{v}' not recognised (use YYYY-MM-DD HH:MM:SS)")
+
+
+def _parse_num(v, key):
+    v = (v or "").strip().replace(",", "")
+    if v == "":
+        return None
+    try:
+        x = float(v)
+    except ValueError:
+        raise ValueError(f"'{v}' is not a number")
+    if x != x or x in (float("inf"), float("-inf")) or x < 0 or x > _NUM_LIMITS.get(key, 1e9):
+        raise ValueError(f"{v} is out of range")
+    return x
+
+
+def import_csv(data, default_currency=""):
+    """Returns {"imported", "duplicates", "invalid", "errors": [...], "fatal": str|None, "ids": [...]}."""
+    import io, math, re
+    res = {"imported": 0, "duplicates": 0, "invalid": 0, "errors": [], "fatal": None, "ids": []}
+    try:
+        text = data.decode("utf-8-sig") if isinstance(data, bytes) else data.lstrip("\ufeff")
+    except UnicodeDecodeError:
+        res["fatal"] = "The file isn't UTF-8 text. Export it as CSV (UTF-8) and try again."
+        return res
+    rows = list(csv.reader(io.StringIO(text)))
+    rows = [r for r in rows if any(c.strip() for c in r)]
+    if not rows:
+        res["fatal"] = "The file is empty."
+        return res
+    head = [_norm(h) for h in rows[0]]
+    want = {"trip": "trip", "started": "started", "ended": "ended", "duration (min)": "duration_min",
+            "currency": "currency"}
+    want.update({_norm(h): k for k, h in SUMMARY_COLS})
+    col = {}
+    for i, h in enumerate(head):
+        if h in want and want[h] not in col:
+            col[want[h]] = i
+    missing = [n for n, k in (("Started", "started"), ("Distance (km)", "distance_km")) if k not in col]
+    if missing:
+        res["fatal"] = ("This doesn't look like a Kushaq OBD trips file: missing column " + ", ".join(missing)
+                        + ". Use a file made with Export all trips (CSV).")
+        return res
+    body = rows[1:]
+    if len(body) > IMPORT_MAX_ROWS:
+        res["fatal"] = f"Too many rows ({len(body)}). Import at most {IMPORT_MAX_ROWS} trips at a time."
+        return res
+
+    DIR = tdir()
+    known_ids = {os.path.basename(p)[:-5] for p in glob.glob(os.path.join(DIR, "*.json"))}
+    known_starts = set()
+    for t in index():
+        known_starts.add(round(t.get("started") or 0))
+
+    def err(n, msg):
+        res["invalid"] += 1
+        if len(res["errors"]) < 25:
+            res["errors"].append(f"Row {n}: {msg}")
+
+    for n, r in enumerate(body, start=2):
+        get = lambda k: r[col[k]] if k in col and col[k] < len(r) else ""
+        try:
+            started = _parse_when(get("started"))
+            ended = None
+            if get("ended").strip():
+                ended = _parse_when(get("ended"))
+            dur = _parse_num(get("duration_min"), "duration_min") if "duration_min" in col else None
+            if ended is None and dur is not None:
+                ended = started + dur * 60
+            if ended is None:
+                raise ValueError("no end time or duration")
+            if ended < started:
+                raise ValueError("ends before it starts")
+            if ended - started > 7 * 86400:
+                raise ValueError("longer than a week")
+            if started > time.time() + 86400:
+                raise ValueError("starts in the future")
+            summ = {}
+            for k, h in SUMMARY_COLS:
+                if k in col:
+                    try:
+                        v = _parse_num(get(k), k)
+                    except ValueError as e:
+                        raise ValueError(f"{h}: {e}")
+                    if v is not None:
+                        summ[k] = v
+            if "distance_km" not in summ:
+                raise ValueError("Distance (km) is empty")
+            if "engine_s" not in summ and ("idle_s" in summ or "moving_s" in summ):
+                summ["engine_s"] = summ.get("idle_s", 0) + summ.get("moving_s", 0)
+            if "avg_kmpl" not in summ and summ.get("fuel_l", 0) > 0.02 and summ["distance_km"] > 0.2:
+                summ["avg_kmpl"] = round(summ["distance_km"] / summ["fuel_l"], 1)
+            summ["currency"] = (get("currency").strip() or default_currency)[:4]
+            summ["imported"] = True
+        except ValueError as e:
+            err(n, str(e))
+            continue
+        tid = get("trip").strip()
+        if not re.fullmatch(r"\d{8}-\d{6}", tid):
+            tid = time.strftime("%Y%m%d-%H%M%S", time.localtime(started))
+        if tid in known_ids or round(started) in known_starts:
+            res["duplicates"] += 1
+            continue
+        hl = {}
+        if summ.get("max_speed") is not None:
+            hl["top_speed"] = {"value": summ["max_speed"], "at": None}
+        if summ.get("max_rpm") is not None:
+            hl["max_rpm"] = {"value": summ["max_rpm"], "at": None}
+        doc = {"id": tid, "started": started, "ended": ended, "summary": summ, "imported": True,
+               "series": {k: [] for k in ["t"] + SERIES}, "highlights": hl}
+        try:
+            with open(os.path.join(DIR, tid + ".json"), "x", encoding="utf-8") as f:     # "x": never overwrite
+                json.dump(doc, f)
+        except FileExistsError:
+            res["duplicates"] += 1
+            continue
+        except OSError as e:
+            err(n, f"could not save ({e})")
+            continue
+        known_ids.add(tid)
+        known_starts.add(round(started))
+        res["imported"] += 1
+        res["ids"].append(tid)
+    return res
 
 
 def trip_csv(tid):

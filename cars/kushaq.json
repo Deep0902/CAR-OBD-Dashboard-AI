@@ -32,11 +32,6 @@
    "displacement_l": 0.999
   },
   {
-   "label": "1.5 TSI Petrol · Manual",
-   "engine": "EA211 evo 1.5 TSI · 1498 cc · 4 cylinders · turbo",
-   "displacement_l": 1.498
-  },
-  {
    "label": "1.5 TSI Petrol · DSG Automatic",
    "engine": "EA211 evo 1.5 TSI · 1498 cc · 4 cylinders · turbo",
    "displacement_l": 1.498

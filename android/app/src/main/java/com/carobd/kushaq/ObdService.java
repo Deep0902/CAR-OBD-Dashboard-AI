@@ -152,7 +152,7 @@ public class ObdService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 1,
                 new Intent(this, ObdService.class).setAction(ACTION_STOP), flags);
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_gauge)
+                .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("Kushaq OBD")
                 .setContentText(text)
                 .setContentIntent(open)

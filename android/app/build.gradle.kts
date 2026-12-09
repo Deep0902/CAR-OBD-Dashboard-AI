@@ -1,3 +1,6 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+
 plugins {
     id("com.android.application")
     id("com.chaquo.python")
@@ -11,8 +14,8 @@ android {
         applicationId = "com.carobd.kushaq"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 12
+        versionName = "1.11"
         ndk {
             // OnePlus 5 and nearly every phone from the last 8 years. Add "armeabi-v7a" for very old phones.
             abiFilters += listOf("arm64-v8a")
@@ -53,8 +56,27 @@ chaquopy {
 val copyDashboard by tasks.registering(Sync::class) {
     from(rootDir.parentFile) {
         include("obd_dashboard.py", "cars.py", "trips.py", "re_learn.py", "hyundai.py",
-                "dashboard.html", "*_pids.json", "cars/*.json")
+                "dashboard.html", "*_pids.json", "cars/*.json", "fonts/Outfit.ttf", "fonts/OFL.txt", "static/*")
     }
     into(layout.buildDirectory.dir("generated/obdAssets/obd"))
 }
 tasks.named("preBuild") { dependsOn(copyDashboard) }
+
+// Keep every APK: after each build, copy it to <repo>/releases/KushaqOBD-v<version>.apk. An existing
+// file is never overwritten; a rebuild of the same version gets a time stamp instead.
+// Bump versionCode / versionName above for each new release.
+val keepApk by tasks.registering {
+    doLast {
+        val ver = android.defaultConfig.versionName
+        val src = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk").get().asFile
+        val dir = rootDir.parentFile.resolve("releases").apply { mkdirs() }
+        var dest = dir.resolve("KushaqOBD-v$ver.apk")
+        if (dest.exists()) {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmm").format(Date())
+            dest = dir.resolve("KushaqOBD-v$ver-$stamp.apk")
+        }
+        src.copyTo(dest)
+        println("APK kept: $dest")
+    }
+}
+tasks.matching { it.name == "assembleDebug" }.configureEach { finalizedBy(keepApk) }

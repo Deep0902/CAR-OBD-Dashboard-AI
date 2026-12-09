@@ -14,7 +14,9 @@ obd_dashboard.py             OBD engine + local web API (127.0.0.1:8327)
 cars.py, cars/kushaq.json    car profile (fuel price, variants, engine size, adapter tuning)
 trips.py                     trip history + CSV exports
 re_learn.py, hyundai.py      hidden-data decoder, manufacturer module scan (Skoda: engine only)
-dashboard.html               the dashboard UI
+dashboard.html               the dashboard UI (one file, vanilla JS/CSS)
+static/                      images and icons the UI uses (car photo, nav icons), served at /static/
+fonts/                       Outfit font, served at /fonts/Outfit.ttf
 ```
 
 On the phone, everything the app records lives in
@@ -40,7 +42,11 @@ $env:JAVA_HOME = "C:\Program Files\Java\jdk-23"
 C:\Android\gradle-8.11.1\bin\gradle.bat assembleDebug
 ```
 
-The APK is `android\app\build\outputs\apk\debug\app-debug.apk`. Copy it to the phone and tap it to
+Every build keeps a copy in `releases\KushaqOBD-v<version>.apk` (never overwritten; a rebuild of
+the same version gets a time stamp). **Bump `versionCode` and `versionName`** in
+`android/app/build.gradle.kts` for each new release. APKs are git-ignored.
+
+Copy the newest one from `releases\` to the phone and tap it to
 install (allow "Install unknown apps" for your file manager), or with USB debugging:
 
 ```powershell
@@ -74,22 +80,67 @@ Rebuild the APK afterwards to ship the change.
    (adapter seated, ignition, Bluetooth, other OBD apps, faulty port/adapter).
 5. Close the app with **Stop** in its notification (Back only hides it; trips keep recording).
 
-**My car** tab: car settings (name, variant, fuel price, currency) and export of all data (ZIP)
-or the current drive (CSV). **Past trips** tab: export all trips (CSV, one row per trip) or one
-trip second by second. On the phone each export opens Android's **Save as** screen.
+The screen is laid out like the Figma "Final Draft" (v1.8). The top bar shows the car name and the
+connection status; **Theme** and **Refresh connection** are at the top of **My Car** (v1.9). A floating bar at the bottom switches between
+four sections, each with its own sub-tabs:
+
+| Bottom bar | Sub-tabs |
+| --- | --- |
+| **Home** | Live Readings, Health Check (the vehicle card with odometer and fuel sits on top) |
+| **Trips** | Mileage & Trip (Start trip, Manual/Automatic tracking), Past Trips (List or Calendar) |
+| **Experimental** | Hidden Data, Under the Hood |
+| **My Car** | car details and settings, fuel & odometer, car profile, data export |
+
+Numbers roll smoothly to each new value (count-up). Phones that ask for reduced motion get plain
+updates.
+
+**My Car**: car settings (name, variant, fuel price, currency, car profile), fuel & odometer, and
+export of all data (ZIP) or the current drive (CSV). **Past Trips**: export all trips (CSV, one
+row per trip), import trips (CSV), a summary of all trips, and a calendar whose monthly summary
+changes as you page through months; tap a trip to see its details (and export it second by
+second). On the phone each export opens Android's **Save as** screen.
+
+### Fuel left and odometer
+
+The Kushaq doesn't report its fuel gauge or its odometer over standard OBD. So in **My Car →
+Fuel & odometer** you enter the litres in the tank (or tap **Tank is full**) and the odometer from
+the instrument cluster once. From then on the engine counts the fuel down using its fuel estimate
+and counts the kilometres up from the car's speed. Both are saved to `logs/<car>/gauges.json` every
+30 s, so when the car is off the app and Android Auto show the **last known** values. **Tank is
+full now** in the fill-up calibration also sets the fuel to a full 50 L tank. If a car does report
+fuel level (PID 01 2F) or odometer (PID 01 A6), those readings are used instead. Home shows
+`30/50 L`; Android Auto has a **Fuel** tile (first on the Dashboard) with the same value and a
+10-segment level bar.
 
 ## 6. Android Auto
 
-The app adds a "Kushaq OBD" screen to Android Auto with speed, rpm, engine temperature, battery,
-mileage and trip cost (refreshed every 2 s). Android Auto only allows Google's templates, so this
-is a compact text view; the full dashboard stays on the phone.
+Android Auto treats apps installed from an APK differently from Play Store apps, so the app has
+two car screens. Both show the same eight tiles: **Speed**, **Engine** (rpm), **Engine temp**,
+**Battery**, **Mileage** (now), **Distance** and **Engine time** (both for the current trip; "—"
+when no trip is running) and **Trip** (fuel cost, or "Not started"). The bar under each value is green
+when normal, amber for warming up / low battery / high rpm, red for hot / very low. When the car
+isn't connected, the Speed tile shows the status instead ("Car is off", "Connecting…").
 
-Android Auto hides apps that aren't installed from the Play Store. To see it:
-1. Android Auto settings → tap **Version** 10 times → **Developer settings** (⋮ menu).
-2. Turn on **Unknown sources**.
-3. Reconnect to the car. The app appears in the Android Auto launcher.
+| Car screen | Files | Shows up when |
+|---|---|---|
+| **Full-screen dashboard**: tile grid, **Start trip / End trip** button and a **Past trips** (clock) button at the top right; tap a tile for details | `CarDashScreen.java` | Android Auto accepts the app as installed **from Google Play** (Play internal testing, or a tool that marks the install as from Play) |
+| **Media-style browse screen**: tabs **Dashboard** and **Past trips**; tap a tile for details; Start / End trip is the first line under the **Trip** tile | `ObdMediaService.java` | Installed from an APK **and** Android Auto's **Unknown sources** is on |
 
-The phone app must be able to reach the adapter as usual; the car screen just shows its data.
+The media screen never registers as "playing", so there is no Play button, no Now Playing screen
+and no media card in the split view. Tiles are redrawn only when their own value changes, which
+stops the screen from flickering. Tiles are pictures drawn by `CarArt.java` (served to Android
+Auto by `CarArtProvider.java`); `CarTiles.java` decides what each tile shows; `ObdApi.java` talks
+to the app's engine.
+
+**Turn on Unknown sources (once):**
+1. Phone: Settings → Apps → Android Auto → **Additional settings in the app** (or open Android Auto).
+2. Scroll down, tap **Version** about 10 times, accept → developer mode.
+3. ⋮ menu (top right) → **Developer settings** → tick **Unknown sources**.
+4. Force-stop Android Auto (or reboot), then connect to the car.
+5. Car screen → app launcher (grid icon) → **Kushaq OBD**. If it's missing, use
+   **Customise launcher** in Android Auto settings on the phone and enable it.
+
+The phone app must be able to reach the OBD adapter as usual; the car screens show its data.
 
 ## 7. Fuel price and how fuel use is estimated
 
@@ -123,3 +174,55 @@ pump. The app corrects `volumetric_efficiency` itself; each fill-up makes it mor
   sleep, and reconnects when you start the engine.
 - **Dashboard never loads:** look at `files/logs/app_error.txt` (path in section 1).
 - **Build error about Python:** Chaquopy needs Python 3.12 on the laptop (`py -3.12 --version`).
+
+## Font
+
+The app uses **Outfit** (SIL Open Font License, `fonts/OFL.txt`). The phone UI loads
+`fonts/Outfit.ttf` (served by the engine at `/fonts/Outfit.ttf`); the Android Auto tiles are drawn
+with `android/app/src/main/res/font/outfit.ttf`. Keep the two copies the same. Text Android Auto
+draws itself (titles under tiles, lists, buttons) always uses the car screen's own font.
+
+## Trips: manual or automatic
+
+Phone app → **Mileage & trip** → **Trip tracking** (saved in `logs/app_settings.json`).
+
+- **Manual**: Start trip / End trip by hand (the old behaviour, and the default).
+- **Automatic**: a trip starts when the engine is running (400–8000 rpm) **and** the car is moving
+  (5–250 km/h) continuously for 5 s with at least 3 readings. Idling while parked, a car rolling with
+  the engine off, and one-off glitches don't start a trip. The start time is back-dated to when
+  the car began moving, and the distance/time of those 5 s is kept. It ends when the engine has stopped for:
+  2 min if the car stopped answering (ignition off), 5 min if the adapter is still connected,
+  10 min if Bluetooth was lost. The end time is when the engine stopped. A restart within that
+  window continues the same trip, so traffic lights, short stops and Bluetooth drops don't split it.
+- The car's ignition isn't readable over OBD, so engine speed and road speed are the signals. Not measured:
+  distance driven while Bluetooth is down.
+- Automatic mode needs the app running in the background: keep its notification, allow background
+  running (the card has a button), and the app restarts itself after a phone reboot (`BootReceiver`).
+- A running trip is saved every 30 s (`trip_active.json`), so closing the app or a reboot doesn't
+  lose it. In automatic mode, a trip that was left running is ended at its real end time.
+- Switching modes never touches a running trip. It carries on, and then ends by itself (automatic)
+  or when you press End trip (manual).
+
+All of this lives in `obd_dashboard.py` (`trip_watch`, `Trip.checkpoint` / `resume`).
+
+## Importing trips (CSV)
+
+**Past trips → Import trips (CSV)** reads the file that **Export all trips (CSV)** writes. Columns
+are matched by name; only `Started` and `Distance (km)` are required. Exports now also include
+`Engine running (s)`; for older files it's worked out as idling + moving. Trips you already have
+(same trip id or same start time) are skipped. Existing trips are never changed, and bad rows are
+skipped and listed. Imported trips are marked "Imported" and have no second-by-second charts
+(`trips.import_csv`).
+
+## Android Auto: Past trips and app bar
+
+- **Past trips** shows one card per trip in the dashboard tile style: `WEDNESDAY | 09 DEC`, distance,
+  `1:39 PM – 1:52 PM` and `Engine 12 min`. A running trip comes first with `– Ongoing`. Tap a
+  card for all its numbers.
+- **App bar shortcut**: not available for the APK install. v1.6 tried registering as a (stopped)
+  media source while Android Auto is connected. The shortcut still didn't appear, and Android Auto
+  then opened the app on its player screen instead of the Dashboard, so v1.7 removed it. The media
+  session is never active, so the app always opens on its Dashboard tab. The full-screen template
+  app (`CarDashScreen`, shown for Play installs) opens directly on the Dashboard too.
+  Workaround: Android Auto settings on the phone → **Customise launcher** → move Kushaq OBD to the top.
+

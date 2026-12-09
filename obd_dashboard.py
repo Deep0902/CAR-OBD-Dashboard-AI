@@ -170,7 +170,8 @@ class State:
                 "status": self.status, "status_cycle": self.status_cycle, "dtcs": self.dtcs,
                 "freeze": self.freeze, "mode06": self.mode06, "mode06_updated": self.mode06_updated,
                 "supported": self.supported, "unknown": self.unknown, "sniff": self.sniff, "modules": self.modules, "re": self.re, "watch": self.watch,
-                "derived": derived(self.live), "trip": self.trip.snapshot(),
+                "derived": derived(self.live), "trip": self.trip.snapshot(), "settings": dict(SETTINGS),
+                "gauges": self.trip.gauges.snapshot(),
             }
             if history:
                 d["history"] = {k: list(v) for k, v in self.history.items()}
@@ -205,6 +206,76 @@ def derived(live):
 
 
 # ----------------------------------------------------------------------------------------
+class Gauges:
+    """Fuel left in the tank and the odometer, kept between drives (last known values while the car is off).
+    The Kushaq doesn't report its fuel gauge or odometer over standard OBD, so both start from a value the
+    driver sets (or 'tank is full') and then count down / up from the app's own fuel and distance estimates.
+    If the car does report FUEL_LEVEL (%) or ODOMETER (km), those readings win."""
+    def __init__(self):
+        p = car_profile()
+        try:
+            self.tank = float(re.sub(r"[^0-9.]", "", str(p.get("fuel_tank", "")).split()[0] if p.get("fuel_tank") else "") or 50)
+        except Exception:
+            self.tank = 50.0
+        self.FILE = os.path.join(cars.car_dir(), "gauges.json")
+        self.g = self.load()
+        self.t = None
+        self.saved = 0
+
+    def load(self):
+        try:
+            with open(self.FILE, encoding="utf-8") as f:
+                g = json.load(f)
+        except Exception:
+            g = {}
+        g.setdefault("fuel_base", None); g.setdefault("fuel_used", 0.0); g.setdefault("fuel_src", None); g.setdefault("fuel_at", None)
+        g.setdefault("odo_base", None); g.setdefault("odo_km", 0.0); g.setdefault("odo_src", None); g.setdefault("odo_at", None)
+        g.setdefault("seen", None)
+        return g
+
+    def save(self):
+        try:
+            tmp = self.FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.g, f, indent=1)
+            os.replace(tmp, self.FILE)
+            self.saved = time.time()
+        except Exception:
+            pass
+
+    def set_fuel(self, litres, src="set"):
+        self.g.update(fuel_base=max(0.0, min(self.tank, float(litres))), fuel_used=0.0, fuel_src=src, fuel_at=time.time())
+        self.save()
+
+    def set_odo(self, km, src="set"):
+        self.g.update(odo_base=max(0.0, float(km)), odo_km=0.0, odo_src=src, odo_at=time.time())
+        self.save()
+
+    def update(self, live, lph, spd, dt):
+        now = time.time()
+        fresh = lambda r: r and r.get("value") is not None and now - (r.get("t") or 0) < 10
+        fl, od = live.get("FUEL_LEVEL"), live.get("ODOMETER")
+        if fresh(fl) and fl["value"] > 0.5:                      # the car reports its own fuel gauge
+            self.g.update(fuel_base=round(fl["value"] / 100.0 * self.tank, 2), fuel_used=0.0, fuel_src="car", fuel_at=now)
+        elif lph and dt and self.g["fuel_base"] is not None:
+            self.g["fuel_used"] += lph * dt / 3600.0
+        if fresh(od) and od["value"] > 0:
+            self.g.update(odo_base=float(od["value"]), odo_km=0.0, odo_src="car", odo_at=now)
+        elif spd and dt:
+            self.g["odo_km"] += spd * dt / 3600.0
+        if spd is not None or lph is not None:
+            self.g["seen"] = now
+        if now - self.saved > 30:
+            self.save()
+
+    def snapshot(self):
+        g = self.g
+        fuel = None if g["fuel_base"] is None else round(max(0.0, min(self.tank, g["fuel_base"] - g["fuel_used"])), 1)
+        odo = None if g["odo_base"] is None else round(g["odo_base"] + g["odo_km"], 1)
+        return {"tank_l": self.tank, "fuel_l": fuel, "fuel_src": g["fuel_src"], "fuel_at": g["fuel_at"],
+                "odo_km": odo, "odo_src": g["odo_src"], "odo_at": g["odo_at"], "seen": g["seen"]}
+
+
 class Trip:
     """Trip computer. Fuel is estimated by speed-density (the Creta has no MAF sensor):
     air g/s = MAP * displacement * rpm/120 * VE / (R * T); fuel = air / (14.7 * lambda)."""
@@ -216,10 +287,17 @@ class Trip:
         self.cur = p.get("currency", "")
         self.car = cars.active_id()
         self.FILE = os.path.join(cars.car_dir(), "trip_last.json")
+        self.ACTIVE_FILE = os.path.join(cars.car_dir(), "trip_active.json")   # running trip, survives app restarts
+        self.engine_seen = None      # last time the engine was seen running (rpm > 300)
+        self.run_since = None        # engine running continuously since
+        self.moving_since = None     # engine running AND car moving, continuously since (automatic start)
+        self.move_n, self.move_t, self.pre_km = 0, None, 0.0
+        self.auto = False            # this trip was started automatically
         self.FILL_FILE = os.path.join(cars.car_dir(), "fuel_calibration.json")
         self.fill = self.load_fill()
         self.fill_t = None
         self.fill_saved = 0
+        self.gauges = Gauges()
         self.reset()
 
     # ---- fill-to-fill calibration: real litres pumped vs litres estimated since the last full tank ----
@@ -255,10 +333,11 @@ class Trip:
         now = time.time()
         dt = 0 if self.fill_t is None else min(now - self.fill_t, 5.0)
         self.fill_t = now
-        if not self.fill.get("since"):
-            return
         lph = self.lph_from(live)
         spd = (live.get("SPEED") or {}).get("value")
+        self.gauges.update(live, lph, spd, dt)
+        if not self.fill.get("since"):
+            return
         if lph:
             self.fill["est_l"] += lph * dt / 3600.0
         if spd:
@@ -270,6 +349,7 @@ class Trip:
     def fill_start(self):
         self.fill.update(since=time.time(), est_l=0.0, km=0.0)
         self.save_fill()
+        self.gauges.set_fuel(self.gauges.tank, "full")
 
     def fill_done(self, litres):
         """Tank filled to full again: compare litres pumped with the estimate and correct the model."""
@@ -291,24 +371,27 @@ class Trip:
         self.fill["history"] = (self.fill.get("history") or []) + [rec]
         self.fill.update(since=time.time(), est_l=0.0, km=0.0)      # tank is full again: next round starts now
         self.save_fill()
+        self.gauges.set_fuel(self.gauges.tank, "full")
         return {"ok": True, **rec}
 
-    def reset(self, active=False):
+    def reset(self, active=False, started=None):
         self.active = active
         self.ended = None
+        self.auto = False
         import trips
         self.series = {k: [] for k in ["t"] + trips.SERIES}
         self.series_next = 0
         self.t_last = None
-        self.d = dict(started=time.time(), distance_km=0.0, fuel_l=0.0, engine_s=0.0, idle_s=0.0, moving_s=0.0,
+        self.d = dict(started=started or time.time(), distance_km=0.0, fuel_l=0.0, engine_s=0.0, idle_s=0.0, moving_s=0.0,
                       max_speed=0.0, max_rpm=0.0, max_coolant=None, best_0_60=None, best_0_100=None,
                       runs=[], lph=None, kmpl_now=None)
         self.launch, self.run = None, {}
 
 
-    def end(self):
+    def end(self, ended_at=None):
         was_active = self.active
-        self.active, self.ended = False, time.time()
+        self.active, self.ended = False, ended_at or time.time()
+        self.drop_checkpoint()
         if was_active and len(self.series["t"]) > 10:
             try:
                 import trips
@@ -322,7 +405,8 @@ class Trip:
             pass
 
     def load_last(self):
-        """Show the last finished trip after a restart, until a new trip starts."""
+        """Show the last finished trip after a restart, until a new trip starts. A trip that was still
+        running when the app stopped is picked up again (see resume)."""
         try:
             with open(self.FILE, encoding="utf-8") as f:
                 d = json.load(f)
@@ -331,9 +415,79 @@ class Trip:
             self.d.update(d)
         except Exception:
             pass
+        self.resume()
+
+    # ---- running-trip checkpoint: an app restart or phone reboot must not lose or split a trip ----
+
+    def checkpoint(self):
+        """Caller holds the state lock. Returns a writer to run outside the lock."""
+        if not self.active:
+            return None
+        doc = {"active": True, "auto": self.auto, "saved": time.time(), "engine_seen": self.engine_seen,
+               "d": dict(self.d), "series": {k: list(v) for k, v in self.series.items()}}
+        path = self.ACTIVE_FILE
+
+        def write():
+            try:
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+                os.replace(tmp, path)
+            except Exception:
+                traceback.print_exc()
+        return write
+
+    def drop_checkpoint(self):
+        try:
+            os.remove(self.ACTIVE_FILE)
+        except (OSError, AttributeError):
+            pass
+
+    def resume(self):
+        try:
+            with open(self.ACTIVE_FILE, encoding="utf-8") as f:
+                doc = json.load(f)
+            if not doc.get("active"):
+                return
+            import trips
+            self.d.update(doc["d"])
+            ser = doc.get("series") or {}
+            self.series = {k: list(ser.get(k) or []) for k in ["t"] + trips.SERIES}
+            n = len(self.series["t"])
+            for k in trips.SERIES:                     # keep the columns the same length
+                self.series[k] = (self.series[k] + [None] * n)[:n]
+            self.active, self.ended, self.auto = True, None, bool(doc.get("auto"))
+            self.engine_seen = doc.get("engine_seen") or doc.get("saved")
+            print("resumed the running trip from", time.strftime("%H:%M", time.localtime(self.d["started"])), flush=True)
+        except FileNotFoundError:
+            pass
+        except Exception:
+            traceback.print_exc()
 
     def update(self, live):
         self.fill_update(live)
+        r = live.get("RPM") or {}
+        now0 = time.time()
+        rpm_ok = r.get("value") is not None and now0 - (r.get("t") or 0) < 5
+        if rpm_ok:                                                     # engine tracking (trip modes)
+            if r["value"] > 300:
+                self.engine_seen = now0
+                self.run_since = self.run_since or self.engine_seen
+            else:
+                self.run_since = None
+        # Driving check for automatic start: engine running AND moving, with plausible fresh readings.
+        v = live.get("SPEED") or {}
+        spd_ok = v.get("value") is not None and now0 - (v.get("t") or 0) < 5
+        if rpm_ok and spd_ok:
+            if 400 <= r["value"] <= 8000 and MOVE_KMH <= v["value"] <= 250:
+                if self.moving_since is None:
+                    self.moving_since, self.move_n, self.pre_km = now0, 0, 0.0
+                else:
+                    self.pre_km += v["value"] * min(now0 - self.move_t, 5.0) / 3600.0
+                self.move_n += 1
+                self.move_t = now0
+            else:
+                self.moving_since = None        # stopped, engine off, or a reading that makes no sense
         if self.ended:                      # trip finished: keep the summary frozen
             return
         now_s = time.time()
@@ -398,10 +552,101 @@ class Trip:
         d["cost"] = round(d["fuel_l"] * self.price, 2)
         d["currency"] = self.cur
         d["price"] = self.price
+        d["auto"] = self.auto
         d["avg_kmpl"] = round(d["distance_km"] / d["fuel_l"], 1) if d["fuel_l"] > 0.02 and d["distance_km"] > 0.2 else None
         d["fuel_l"] = round(d["fuel_l"], 3)
         d["distance_km"] = round(d["distance_km"], 2)
         return d
+
+
+# ---------------- trip tracking: manual or automatic (a phone-app setting) ----------------
+SETTINGS_FILE = os.path.join(cars.LOGS, "app_settings.json")
+MOVE_KMH = 5            # "driving" = engine running and at least walking pace...
+MOVE_CONFIRM_S = 5       # ...continuously for 5 s with at least 3 readings (ignores glitches and a rolling car)
+MOVE_MIN_READINGS = 3
+END_ENGINE_OFF_S = 300   # still connected but engine stopped (long wait, idle stop): end after 5 min
+END_PARKED_S = 120       # car stopped answering = ignition off: end after 2 min (a quick restart continues)
+END_LOST_S = 600         # Bluetooth link lost: the car may still be driving, so wait 10 min
+TRIP_MODES = ("manual", "auto")
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    if d.get("trip_mode") not in TRIP_MODES:
+        d["trip_mode"] = "manual"
+    return d
+
+
+def save_settings(d):
+    os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+    tmp = SETTINGS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1)
+    os.replace(tmp, SETTINGS_FILE)
+
+
+SETTINGS = load_settings()
+
+
+def trip_watch_step(state, now=None):
+    """One check of automatic trip tracking. Caller holds state.lock. Returns "started", "ended" or None.
+    Ends are back-dated to the moment the engine was last seen running, so a trip's end time and
+    engine time are right even though we wait before deciding."""
+    now = now or time.time()
+    trip = state.trip
+    if SETTINGS.get("trip_mode") != "auto":
+        return None
+    if not trip.active:
+        # Start: the engine is running AND the car is moving. Idling while parked never starts a trip.
+        ms, mt = trip.moving_since, trip.move_t
+        if (ms and mt and now - mt < 6 and mt - ms >= MOVE_CONFIRM_S and trip.move_n >= MOVE_MIN_READINGS
+                and (trip.ended is None or ms > trip.ended)):
+            seen, rs, km = trip.engine_seen, trip.run_since, trip.pre_km
+            trip.reset(active=True, started=ms)            # back-dated to when the car started moving
+            trip.auto, trip.run_since, trip.engine_seen = True, rs, seen
+            trip.moving_since, trip.move_t, trip.move_n, trip.pre_km = ms, mt, 0, 0.0
+            trip.d["engine_s"] = trip.d["moving_s"] = max(0.0, mt - ms)     # the 5 s check is not lost
+            trip.d["distance_km"] = km
+            state.bump()
+            return "started"
+        return None
+    seen = trip.engine_seen or trip.d["started"]
+    status = state.conn.get("status")
+    limit = END_ENGINE_OFF_S if status == "connected" else END_PARKED_S if status == "parked" else END_LOST_S
+    if now - seen > limit:
+        trip.end(ended_at=max(seen, trip.d["started"]))
+        state.bump()
+        return "ended"
+    return None
+
+
+def trip_watch():
+    """Background thread: automatic trips + saving the running trip every 30 s (both modes)."""
+    last_ck = 0
+    while True:
+        time.sleep(2)
+        write, what = None, None
+        try:
+            with STATE.lock:
+                what = trip_watch_step(STATE)
+                if STATE.trip.active and time.time() - last_ck > 30:
+                    write, last_ck = STATE.trip.checkpoint(), time.time()
+            if write:
+                write()
+            if what == "started":
+                if READER is not None:
+                    READER.focus_until = time.time() + 60 * 60
+                print("trip started automatically", flush=True)
+            elif what == "ended":
+                if READER is not None:
+                    READER.focus_until = 0
+                print("trip ended automatically", flush=True)
+        except Exception:
+            traceback.print_exc()
 
 
 class CarOff(RuntimeError):
@@ -1051,6 +1296,12 @@ class CarReader(threading.Thread):
                     msgs = self.raw_msgs(f"01{pid:02X}")
                     with self.s.lock:
                         self.s.unknown[f"01 {pid:02X}"] = " ".join(bytes(m.data).hex(" ").upper() for m in msgs) if msgs else None
+                        if pid == 0xA6 and msgs:            # odometer (newer cars): 4 bytes, 0.1 km per bit
+                            b = bytes(msgs[0].data)
+                            if len(b) >= 6 and b[0] == 0x41 and b[1] == 0xA6:
+                                km = int.from_bytes(b[2:6], "big") / 10.0
+                                if 0 < km < 2_000_000:
+                                    self.s.set_live("ODOMETER", "Odometer", km, "km", 1, 0xA6)
             got = 0
             now = time.time()
             with self.s.lock:
@@ -1524,6 +1775,11 @@ class DemoReader(threading.Thread):
             s.status = {"mil": False, "dtc_count": 0, "ignition": "spark", "tests": [{"name": n, "available": True, "complete": True} for n in ["Misfire", "Fuel System", "Components", "Catalyst", "Oxygen Sensor"]]}
             s.supported = [{"mode": 1, "pid": i, "name": n, "desc": d, "polled": True, "note": ""} for i, (n, d, u) in enumerate(spec)]
             s.dtcs = {"stored": [], "pending": [], "permanent": [], "updated": time.time()}
+        with s.lock:                                 # demo: show the gauges filled in
+            if s.trip.gauges.g["fuel_base"] is None:
+                s.trip.gauges.set_fuel(30, "demo")
+            if s.trip.gauges.g["odo_base"] is None:
+                s.trip.gauges.set_odo(1000, "demo")
         t0 = time.time()
         while True:
             t = time.time() - t0
@@ -1541,6 +1797,7 @@ class DemoReader(threading.Thread):
                 s.set_live("ELM_VOLTAGE", "Battery voltage at OBD port (adapter)", 14.2, "V", mode=0)
                 s.conn.update(pids_per_sec=24.0, cycle_ms=410, voltage=14.2)
                 s.add_raw("010C0D04050B0E", ["7E8 10 0E 41 0C 0A FA 0D 00", "7E8 21 04 3B 05 7C 0B 28 0E"], 135)
+                s.trip.update(s.live)            # trip computer + engine detection, as with a real car
                 s.bump()
             while not self.jobs.empty():
                 self.jobs.get_nowait()
@@ -1714,6 +1971,23 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             with open(os.path.join(HERE, "dashboard.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
+        if u.path == "/fonts/Outfit.ttf":
+            try:
+                with open(os.path.join(HERE, "fonts", "Outfit.ttf"), "rb") as f:
+                    return self.send(200, f.read(), "font/ttf")
+            except OSError:
+                return self.send(404, b"", "text/plain")
+        if u.path.startswith("/static/"):
+            name = u.path[len("/static/"):]
+            types = {".svg": "image/svg+xml", ".jpg": "image/jpeg", ".png": "image/png", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+            ext = os.path.splitext(name)[1].lower()
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) or ext not in types:
+                return self.send(404, b"", "text/plain")
+            try:
+                with open(os.path.join(HERE, "static", name), "rb") as f:
+                    return self.send(200, f.read(), types[ext])
+            except OSError:
+                return self.send(404, b"", "text/plain")
         if u.path == "/api/state":
             return self.send(200, STATE.snapshot(history="history" in qs))
         if u.path == "/api/raw":
@@ -1834,6 +2108,42 @@ class Handler(BaseHTTPRequestHandler):
                     STATE.conn.update(status="reconnecting", error=None)
                     STATE.bump()
             return self.send(200, '{"ok":true}')
+        if u.path == "/api/settings":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                mode = body.get("trip_mode")
+                if mode not in TRIP_MODES:
+                    raise ValueError("trip_mode must be 'manual' or 'auto'")
+            except ValueError as e:
+                return self.send(400, json.dumps({"error": str(e)}))
+            with STATE.lock:
+                SETTINGS["trip_mode"] = mode
+                save_settings(SETTINGS)
+                t = STATE.trip
+                # A running trip carries on either way. In automatic mode it now ends by itself when the car
+                # is switched off; in manual mode it runs until End trip.
+                if mode == "auto" and t.active and not t.engine_seen:
+                    t.engine_seen = time.time()
+                STATE.bump()
+            return self.send(200, json.dumps({"ok": True, "settings": SETTINGS}))
+        if u.path.startswith("/api/trips/") and u.path.endswith("/delete"):
+            import trips
+            tid = u.path[len("/api/trips/"):-len("/delete")]
+            try:
+                trips.delete(tid)
+            except (ValueError, FileNotFoundError):
+                return self.send(404, '{"error":"no such trip"}')
+            return self.send(200, '{"ok":true}')
+        if u.path == "/api/trips/import":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 5_000_000:
+                return self.send(413, json.dumps({"error": "That file is too big (over 5 MB)."}))
+            import trips
+            with STATE.lock:
+                cur = STATE.trip.cur
+            res = trips.import_csv(self.rfile.read(n), default_currency=cur)
+            return self.send(200 if not res.get("fatal") else 400, json.dumps(res))
         if u.path == "/api/car/settings":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -1856,6 +2166,37 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.send(400, json.dumps({"error": str(e)}))
             return self.send(200, '{"ok":true}')
+        if u.path == "/api/gauges":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                b = json.loads(self.rfile.read(n) or b"{}")
+                with STATE.lock:
+                    g = STATE.trip.gauges
+                    if b.get("full"):
+                        g.set_fuel(g.tank, "full")
+                    def number(x):
+                        try:
+                            v = float(x)
+                        except (TypeError, ValueError):
+                            raise ValueError("Enter a number.")
+                        if v != v or v in (float("inf"), float("-inf")):
+                            raise ValueError("Enter a number.")
+                        return v
+                    if b.get("fuel_l") not in (None, ""):
+                        v = number(b["fuel_l"])
+                        if not 0 <= v <= g.tank:
+                            raise ValueError(f"Fuel must be between 0 and {g.tank:g} litres.")
+                        g.set_fuel(v)
+                    if b.get("odo_km") not in (None, ""):
+                        v = number(b["odo_km"])
+                        if not 0 <= v <= 2_000_000:
+                            raise ValueError("Odometer must be between 0 and 2,000,000 km.")
+                        g.set_odo(v)
+                    STATE.bump()
+                    snap = g.snapshot()
+            except (ValueError, TypeError) as e:
+                return self.send(400, json.dumps({"error": str(e) or "Enter a number."}))
+            return self.send(200, json.dumps({"ok": True, "gauges": snap}))
         if u.path == "/api/fill/start":
             with STATE.lock:
                 STATE.trip.fill_start()
@@ -1927,6 +2268,7 @@ def main():
         if a.external_bridge and isinstance(READER, CarReader):
             READER.external_bridge = True
     READER.start()
+    threading.Thread(target=trip_watch, name="trips", daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", a.http), Handler)
     srv.daemon_threads = True
     print(f"OBD Live dashboard: http://127.0.0.1:{a.http}  (source: {'replay of ' + a.replay if a.replay else 'demo' if a.demo else a.port})", flush=True)

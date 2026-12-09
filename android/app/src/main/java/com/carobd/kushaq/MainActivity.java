@@ -10,8 +10,15 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.view.View;
 import android.view.WindowManager;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.URLUtil;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -33,6 +40,8 @@ public class MainActivity extends Activity {
     static final String DASH = "http://127.0.0.1:8327/";
     private static final int REQ = 7;
     private static final int REQ_SAVE = 8;
+    private static final int REQ_OPEN = 9;
+    private ValueCallback<Uri[]> pendingOpen;
     private String pendingExportUrl;
     private WebView web;
 
@@ -62,11 +71,37 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);             // a large system font size would otherwise break the gauge layout
         s.setUseWideViewPort(true);     // honour the page's width=device-width viewport
         s.setLoadWithOverviewMode(true);
-        web.setBackgroundColor(0xFF0B0F14);
+        // Start with the colours of the system light/dark setting; the page then reports its own theme.
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int bg = night ? 0xFF040A08 : 0xFFF2F6F3;
+        web.setBackgroundColor(bg);
+        paintBars(bg, !night);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
                 if (req.isForMainFrame()) showLoading();      // dashboard not up yet / restarted
+            }
+        });
+        // <input type=file> (Past trips → Import trips): open Android's file picker. CSV files come with
+        // different types depending on the app that made them, so offer all and let the page check.
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (pendingOpen != null) pendingOpen.onReceiveValue(null);
+                pendingOpen = cb;
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/csv", "text/comma-separated-values",
+                                "application/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream"});
+                try {
+                    startActivityForResult(pick, REQ_OPEN);
+                } catch (Exception e) {
+                    pendingOpen = null;
+                    cb.onReceiveValue(null);
+                    Toast.makeText(MainActivity.this, "No file picker on this phone", Toast.LENGTH_SHORT).show();
+                }
+                return true;
             }
         });
         // Exports (CSV / ZIP): open Android's "Save as" screen so the user picks the folder and name.
@@ -91,6 +126,30 @@ public class MainActivity extends Activity {
         // window.KushaqApp.reconnect(): the dashboard's Refresh button restarts the Bluetooth link too.
         web.addJavascriptInterface(new Object() {
             @JavascriptInterface public void reconnect() { ObdService.reconnectAdapter(); }
+            /** The page's background colour and theme, so the status bar and navigation bar match it. */
+            @JavascriptInterface public void setBars(String hex, boolean light) {
+                try {
+                    int c = Color.parseColor(hex.trim());
+                    runOnUiThread(() -> { paintBars(c, light); web.setBackgroundColor(c); });
+                } catch (Exception ignored) { }
+            }
+            /** Automatic trips need the app to keep running in the background. */
+            @JavascriptInterface public boolean backgroundAllowed() {
+                PowerManager pm = getSystemService(PowerManager.class);
+                return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+            }
+            /** Opens Android's own "let this app run in the background?" prompt; the user decides. */
+            @JavascriptInterface public void allowBackground() {
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) {
+                        try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                        catch (Exception ignored) { }
+                    }
+                });
+            }
         }, "KushaqApp");
         setContentView(web);
         showLoading();
@@ -118,6 +177,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == REQ_OPEN) {
+            ValueCallback<Uri[]> cb = pendingOpen;
+            pendingOpen = null;
+            if (cb != null) {
+                cb.onReceiveValue(result == RESULT_OK && data != null && data.getData() != null
+                        ? new Uri[]{data.getData()} : null);
+            }
+            return;
+        }
         if (code != REQ_SAVE) return;
         final String url = pendingExportUrl;
         pendingExportUrl = null;
@@ -165,10 +233,26 @@ public class MainActivity extends Activity {
         startObd();
     }
 
+    /** Paint the status bar and the navigation bar in the app's background colour; dark icons on light. */
+    private void paintBars(int color, boolean light) {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        View d = getWindow().getDecorView();
+        int f = d.getSystemUiVisibility() & ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        if (light) f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        d.setSystemUiVisibility(f);
+    }
+
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
-        else moveTaskToBack(true);      // keep running; use the notification's Stop to quit
+        // An open popup (trip details, a confirm box, an info tip) closes first; the page says whether it
+        // handled Back. Only when nothing was open does Back leave (the app keeps running in the background).
+        web.evaluateJavascript("(window.kushaqBack && window.kushaqBack()) ? 'yes' : 'no'", v -> {
+            if (v != null && v.contains("yes")) return;
+            if (web.canGoBack()) web.goBack();
+            else moveTaskToBack(true);      // keep running; use the notification's Stop to quit
+        });
     }
 
     @Override
