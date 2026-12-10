@@ -162,20 +162,37 @@ class State:
         self.raw_seq += 1
         self.raw.append({"n": self.raw_seq, "t": time.time(), "tx": tx, "rx": rx, "ms": ms})
 
+    def live_now(self):
+        """Live readings as shown. Once the car stops answering (ignition off, link lost) the engine isn't
+        turning any more, so engine speed and the other running values read 0 instead of the last value
+        from before the car was switched off. Temperatures, battery etc. keep their last reading."""
+        on = self.conn.get("status") == "connected"
+        out = {}
+        for k, r in self.live.items():
+            stale = r.get("t") is not None and time.time() - r["t"] > STALE_S
+            out[k] = dict(r, value=0, off=True) if k in ENGINE_RUNNING and (not on or stale) and r.get("value") is not None else r
+        return out
+
     def snapshot(self, history=False):
         with self.lock:
+            live = self.live_now()
             d = {
                 "version": self.version, "now": time.time(), "conn": dict(self.conn),
-                "vehicle": self.vehicle, "live": list(self.live.values()), "info": self.info,
+                "vehicle": self.vehicle, "live": list(live.values()), "info": self.info,
                 "status": self.status, "status_cycle": self.status_cycle, "dtcs": self.dtcs,
                 "freeze": self.freeze, "mode06": self.mode06, "mode06_updated": self.mode06_updated,
                 "supported": self.supported, "unknown": self.unknown, "sniff": self.sniff, "modules": self.modules, "re": self.re, "watch": self.watch,
-                "derived": derived(self.live), "trip": self.trip.snapshot(), "settings": dict(SETTINGS),
+                "derived": derived(live), "trip": self.trip.snapshot(), "settings": dict(SETTINGS),
                 "gauges": self.trip.gauges.snapshot(),
             }
             if history:
                 d["history"] = {k: list(v) for k, v in self.history.items()}
             return json.dumps(d, default=str)
+
+
+# Values that only mean something while the engine runs; shown as 0 once the car is off (see live_now).
+ENGINE_RUNNING = {"RPM", "SPEED", "ENGINE_LOAD", "ABSOLUTE_LOAD", "MAF", "FUEL_RATE"}
+STALE_S = 15            # no fresh reading for this long while "connected" also counts as stopped
 
 
 def derived(live):
@@ -568,6 +585,22 @@ END_ENGINE_OFF_S = 300   # still connected but engine stopped (long wait, idle s
 END_PARKED_S = 120       # car stopped answering = ignition off: end after 2 min (a quick restart continues)
 END_LOST_S = 600         # Bluetooth link lost: the car may still be driving, so wait 10 min
 TRIP_MODES = ("manual", "auto")
+# Android Auto dashboard tiles, in their default order (My Car → Android Auto dashboard can change both).
+AA_TILES = ["speed", "mileage", "distance", "rpm", "fuel", "coolant", "battery", "engine_time", "trip"]
+
+
+def clean_aa_tiles(v):
+    """[{"id", "on"}] in the user's order: known ids only, each once, any missing ones appended (on),
+    and at least one tile left on."""
+    out, seen = [], set()
+    for x in v if isinstance(v, list) else []:
+        if isinstance(x, dict) and x.get("id") in AA_TILES and x["id"] not in seen:
+            seen.add(x["id"])
+            out.append({"id": x["id"], "on": bool(x.get("on", True))})
+    out += [{"id": t, "on": True} for t in AA_TILES if t not in seen]
+    if not any(x["on"] for x in out):
+        raise ValueError("Keep at least one tile on.")
+    return out
 
 
 def load_settings():
@@ -578,6 +611,10 @@ def load_settings():
         d = {}
     if d.get("trip_mode") not in TRIP_MODES:
         d["trip_mode"] = "manual"
+    try:
+        d["aa_tiles"] = clean_aa_tiles(d.get("aa_tiles"))
+    except ValueError:
+        d["aa_tiles"] = clean_aa_tiles(None)
     return d
 
 
@@ -1276,6 +1313,10 @@ class CarReader(threading.Thread):
             t0 = time.time()
             focus = time.time() < self.focus_until
             if focus and self.learner is not None and any(h == "7E0" for h, _ in self.mfr_targets):
+                # Hidden-data decoding (on during trips) reads only engine values; still read the fuel
+                # gauge and odometer every 20 s so My Car / Home / widgets keep them current.
+                if time.time() - self.gauge_t > 20:
+                    self.read_gauges()
                 self.focus_burst(fast, 6.0)
                 with self.s.lock:
                     self.s.conn["focus_until"] = self.focus_until
@@ -1292,16 +1333,13 @@ class CarReader(threading.Thread):
                 batch = fast + (slow if cycle % SLOW_EVERY == 0 else [])
             res = self.read(batch)
             if cycle % SLOW_EVERY == 0:
+                self.gauge_t = time.time()
                 for pid in self.unknown_m1:
                     msgs = self.raw_msgs(f"01{pid:02X}")
                     with self.s.lock:
                         self.s.unknown[f"01 {pid:02X}"] = " ".join(bytes(m.data).hex(" ").upper() for m in msgs) if msgs else None
-                        if pid == 0xA6 and msgs:            # odometer (newer cars): 4 bytes, 0.1 km per bit
-                            b = bytes(msgs[0].data)
-                            if len(b) >= 6 and b[0] == 0x41 and b[1] == 0xA6:
-                                km = int.from_bytes(b[2:6], "big") / 10.0
-                                if 0 < km < 2_000_000:
-                                    self.s.set_live("ODOMETER", "Odometer", km, "km", 1, 0xA6)
+                        if pid == 0xA6:
+                            self.store_odometer(msgs)
             got = 0
             now = time.time()
             with self.s.lock:
@@ -1419,6 +1457,33 @@ class CarReader(threading.Thread):
     learner = None
     rr = 0
     focus_until = 0
+    gauge_t = 0
+
+    def store_odometer(self, msgs):
+        """PID 01 A6 (newer cars): odometer, 4 bytes, 0.1 km per bit. Caller holds the state lock."""
+        if not msgs:
+            return
+        b = bytes(msgs[0].data)
+        if len(b) >= 6 and b[0] == 0x41 and b[1] == 0xA6:
+            km = int.from_bytes(b[2:6], "big") / 10.0
+            if 0 < km < 2_000_000:
+                self.s.set_live("ODOMETER", "Odometer", km, "km", 1, 0xA6)
+
+    def read_gauges(self):
+        """Fuel level (PID 2F) and odometer (PID A6), when the car supports them; then hand them to the gauges."""
+        self.gauge_t = time.time()
+        cmds = [c for c in self.live_cmds if c.name == "FUEL_LEVEL"]
+        got = self.read(cmds) if cmds else {}
+        msgs = self.raw_msgs("01A6") if 0xA6 in self.unknown_m1 else None
+        now = time.time()
+        with self.s.lock:
+            for name, (cmd, val) in got.items():
+                v, u = num(val)
+                if v is not None:
+                    self.s.set_live(name, cmd.desc, v, u, 1, cmd.pid)
+                    self.csv.writerow([f"{now:.3f}", name, f"{v:.4g}", u])
+            self.store_odometer(msgs)
+            self.s.trip.gauges.update(self.s.live, None, None, 0)
 
     def poll_manufacturer(self, per_cycle=3):
         """Round-robin a few manufacturer blocks per cycle and feed the reverse-engineering learner."""
@@ -1939,6 +2004,64 @@ class ReplayReader(CarReader):
 STATE = State()
 READER = None
 
+# ---- backup: export all data as a ZIP / import it again (My Car → Your data) ----
+EXPORT_FORMAT = 1
+EXPORT_MANIFEST = "kushaq-export.json"
+IMPORT_MAX = 300 * 1024 * 1024
+IMPORT_EXT = (".json", ".jsonl", ".csv", ".txt")
+
+
+def import_backup(data):
+    """Restore a ZIP made by /api/export. Files in the backup replace the same files here (settings, fuel
+    & odometer, car profile and chosen car, the running-trip checkpoint); trips and drive logs that exist
+    only on this device are kept. Paths are checked so nothing can be written outside the data folders."""
+    import io, zipfile
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("That isn't a ZIP file. Choose a file made with Export all data.")
+    names = [i for i in z.infolist() if not i.is_dir()]
+    roots = {"logs": cars.LOGS, "cars": cars.USER_CARS if cars.USER_CARS != cars.CARS else None}
+    plan, skipped = [], 0
+    for i in names:
+        parts = i.filename.replace("\\", "/").split("/")
+        if i.filename in (EXPORT_MANIFEST,):
+            continue
+        if any(p in ("", ".", "..") for p in parts) or ":" in i.filename:
+            skipped += 1; continue
+        if parts == ["active.txt"]:
+            plan.append((i, cars.active_file())); continue
+        base = roots.get(parts[0])
+        if base is None or len(parts) < 2 or not parts[-1].lower().endswith(IMPORT_EXT) or parts[-1] == "bridge_status.json":
+            skipped += 1; continue
+        dest = os.path.realpath(os.path.join(base, *parts[1:]))
+        if not dest.startswith(os.path.realpath(base) + os.sep):
+            skipped += 1; continue
+        plan.append((i, dest))
+    if not plan or not any(d.startswith(os.path.realpath(cars.LOGS)) for _, d in plan):
+        raise ValueError("Nothing to import: this ZIP wasn't made with Export all data.")
+    if sum(i.file_size for i, _ in plan) > IMPORT_MAX * 4:
+        raise ValueError("The backup is too big to restore.")
+    trips_n = 0
+    for i, dest in plan:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = dest + ".import.tmp"
+        with z.open(i) as src, open(tmp, "wb") as out:
+            out.write(src.read())
+        os.replace(tmp, dest)
+        if "/trips/" in i.filename and "/deleted/" not in i.filename and i.filename.endswith(".json"):
+            trips_n += 1
+    # take the restored files into use: settings, chosen car, fuel & odometer, last trip
+    with STATE.lock:
+        SETTINGS.clear(); SETTINGS.update(load_settings())
+        STATE.reset_for_car()
+        STATE.bump()
+        g = STATE.trip.gauges.snapshot()
+    if READER is not None and hasattr(READER, "switch_pending") and not isinstance(READER, DemoReader):
+        READER.switch_pending = True          # the live reader re-reads the (possibly different) car profile
+    return {"files": len(plan), "trips": trips_n, "skipped": skipped, "car": cars.active_id(),
+            "fuel_l": g.get("fuel_l"), "odo_km": g.get("odo_km")}
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -2037,8 +2160,17 @@ class Handler(BaseHTTPRequestHandler):
             # Everything this phone/laptop has recorded (trips, drive logs, fuel calibration, car
             # settings) as one zip, for backing up or moving to another device.
             import io, zipfile
+            with STATE.lock:                 # write the latest fuel/odometer and settings to disk first
+                STATE.trip.gauges.save()
+                save_settings(SETTINGS)
+                manifest = {"format": EXPORT_FORMAT, "app": "Kushaq OBD", "exported": time.time(),
+                            "car": cars.active_id(), "gauges": STATE.trip.gauges.snapshot(),
+                            "settings": dict(SETTINGS)}
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr(EXPORT_MANIFEST, json.dumps(manifest, indent=1, ensure_ascii=False))
+                if os.path.isfile(cars.active_file()):
+                    z.write(cars.active_file(), "active.txt")
                 for root in [cars.LOGS] + ([cars.USER_CARS] if cars.USER_CARS != cars.CARS else []):
                     base = os.path.dirname(root)
                     for d, _, files in os.walk(root):
@@ -2058,19 +2190,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             return self.wfile.write(data)
-        if u.path == "/api/csv":
-            with STATE.lock:
-                p = STATE.conn.get("csv")
-            if p and os.path.exists(os.path.join(HERE, p)):
-                with open(os.path.join(HERE, p), "rb") as f:
-                    data = f.read()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/csv")
-                self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(p)}"')
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                return self.wfile.write(data)
-            return self.send(404, '{"error":"no log yet"}')
         self.send(404, '{"error":"not found"}')
 
     def do_POST(self):
@@ -2108,6 +2227,33 @@ class Handler(BaseHTTPRequestHandler):
                     STATE.conn.update(status="reconnecting", error=None)
                     STATE.bump()
             return self.send(200, '{"ok":true}')
+        if u.path == "/api/import":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0:
+                return self.send(400, json.dumps({"error": "No file received."}))
+            if n > IMPORT_MAX:
+                return self.send(413, json.dumps({"error": "That file is too big (over 300 MB)."}))
+            body = self.rfile.read(n)
+            with STATE.lock:
+                if STATE.trip.active:
+                    return self.send(409, json.dumps({"error": "End the current trip first, then import."}))
+            try:
+                info = import_backup(body)
+            except ValueError as e:
+                return self.send(400, json.dumps({"error": str(e)}))
+            return self.send(200, json.dumps({"ok": True, **info}))
+        if u.path == "/api/settings/aa_tiles":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                tiles = clean_aa_tiles(body.get("tiles")) if not body.get("reset") else clean_aa_tiles(None)
+            except (ValueError, AttributeError) as e:
+                return self.send(400, json.dumps({"error": str(e) or "Bad request"}))
+            with STATE.lock:
+                SETTINGS["aa_tiles"] = tiles
+                save_settings(SETTINGS)
+                STATE.bump()
+            return self.send(200, json.dumps({"ok": True, "tiles": tiles}))
         if u.path == "/api/settings":
             try:
                 n = int(self.headers.get("Content-Length") or 0)

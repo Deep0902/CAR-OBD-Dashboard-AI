@@ -10,7 +10,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.view.View;
 import android.view.WindowManager;
@@ -72,8 +71,9 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);     // honour the page's width=device-width viewport
         s.setLoadWithOverviewMode(true);
         // Start with the colours of the system light/dark setting; the page then reports its own theme.
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        int bg = night ? 0xFF040A08 : 0xFFF2F6F3;
+        // Light theme is the default; the page reports a dark choice once it loads.
+        boolean night = false;
+        int bg = 0xFFF2F6F3;
         web.setBackgroundColor(bg);
         paintBars(bg, !night);
         web.setWebViewClient(new WebViewClient() {
@@ -92,8 +92,7 @@ public class MainActivity extends Activity {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*")
-                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/csv", "text/comma-separated-values",
-                                "application/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream"});
+                        .putExtra(Intent.EXTRA_MIME_TYPES, pickTypes(params));
                 try {
                     startActivityForResult(pick, REQ_OPEN);
                 } catch (Exception e) {
@@ -242,6 +241,15 @@ public class MainActivity extends Activity {
         int f = d.getSystemUiVisibility() & ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         if (light) f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         d.setSystemUiVisibility(f);
+    }
+
+    /** File types for the picker: a ZIP backup (Import data) or a CSV trip (Import trip). */
+    private static String[] pickTypes(WebChromeClient.FileChooserParams params) {
+        boolean zip = false;
+        for (String t : params.getAcceptTypes()) if (t != null && t.toLowerCase().contains("zip")) zip = true;
+        return zip ? new String[]{"application/zip", "application/x-zip-compressed", "application/x-zip", "application/octet-stream"}
+                : new String[]{"text/csv", "text/comma-separated-values", "application/csv", "text/plain",
+                        "application/vnd.ms-excel", "application/octet-stream"};
     }
 
     @Override

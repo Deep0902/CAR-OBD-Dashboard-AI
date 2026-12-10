@@ -35,6 +35,7 @@ final class CarTiles {
         boolean live = ObdApi.isLive(s);
         Double speed = ObdApi.live(s, "SPEED"), rpm = ObdApi.live(s, "RPM"), temp = ObdApi.live(s, "COOLANT_TEMP");
         Double volts = ObdApi.battery(s);
+        if (!live) { rpm = 0.0; speed = 0.0; }   // car off: the engine isn't turning, don't keep the last value
         JSONObject trip = s == null ? null : s.optJSONObject("trip");
         String cur = trip == null ? "" : trip.optString("currency");
         Double cost = ObdApi.num(trip, "cost"), dist = ObdApi.num(trip, "distance_km");
@@ -109,7 +110,25 @@ final class CarTiles {
                         {"Fuel used", ObdApi.fmt(ObdApi.num(trip, "fuel_l"), 2, false) + " L"},
                         {"Cost", costText},
                         {"Average", ObdApi.fmt(ObdApi.num(trip, "avg_kmpl"), 1, false) + " km/L"}}));
-        return out;
+        // Order and on/off come from the phone app (My Car → Android Auto dashboard, saved as
+        // settings.aa_tiles). Default: Speed, Mileage, Distance, Engine rpm, then the rest.
+        List<String> order = new ArrayList<>(java.util.Arrays.asList("speed", "mileage", "distance", "rpm"));
+        java.util.Set<String> off = new java.util.HashSet<>();
+        org.json.JSONArray cfg = s == null || s.optJSONObject("settings") == null ? null
+                : s.optJSONObject("settings").optJSONArray("aa_tiles");
+        if (cfg != null && cfg.length() > 0) {
+            order.clear();
+            for (int i = 0; i < cfg.length(); i++) {
+                JSONObject x = cfg.optJSONObject(i);
+                if (x == null) continue;
+                order.add(x.optString("id"));
+                if (!x.optBoolean("on", true)) off.add(x.optString("id"));
+            }
+        }
+        List<Tile> sorted = new ArrayList<>();
+        for (String id : order) for (Tile t : out) if (t.id.equals(id) && !off.contains(id)) sorted.add(t);
+        for (Tile t : out) if (!order.contains(t.id)) sorted.add(t);       // a tile added in a later version
+        return sorted.isEmpty() ? out : sorted;
     }
 
     /** Big value + unit for the Engine time tile: "23" min, or "1:05" h:mm. Changes once a minute. */

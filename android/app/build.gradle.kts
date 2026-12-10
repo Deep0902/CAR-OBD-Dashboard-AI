@@ -14,8 +14,8 @@ android {
         applicationId = "com.carobd.kushaq"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.11"
+        versionCode = 16
+        versionName = "1.15"
         ndk {
             // OnePlus 5 and nearly every phone from the last 8 years. Add "armeabi-v7a" for very old phones.
             abiFilters += listOf("arm64-v8a")

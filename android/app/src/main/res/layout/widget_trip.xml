@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical" android:gravity="center_vertical"
+    android:padding="16dp">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:text="TRIP" android:textColor="#FF4F6556" android:textSize="11sp"
+            android:letterSpacing="0.08" android:fontFamily="@font/outfit" android:textStyle="bold" />
+        <TextView android:id="@+id/w_chip" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:background="@drawable/widget_chip" android:paddingStart="9dp" android:paddingEnd="9dp"
+            android:paddingTop="3dp" android:paddingBottom="3dp"
+            android:text="…" android:textColor="#FF265C42" android:textSize="11sp" android:fontFamily="@font/outfit" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:orientation="horizontal" android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <ImageView android:id="@+id/w_dot" android:layout_width="10dp" android:layout_height="10dp"
+                    android:layout_marginEnd="8dp" android:src="@drawable/widget_dot_off" />
+                <TextView android:id="@+id/w_title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="No trip running" android:textColor="#FF102B24" android:textSize="19sp"
+                    android:fontFamily="@font/outfit" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+            <TextView android:id="@+id/w_sub" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="3dp" android:text="" android:textColor="#FF4F6556" android:textSize="13sp"
+                android:fontFamily="@font/outfit" android:maxLines="2" android:ellipsize="end" />
+        </LinearLayout>
+        <TextView android:id="@+id/w_end" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="10dp" android:background="@drawable/widget_btn"
+            android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="10dp" android:paddingBottom="10dp"
+            android:text="End trip" android:textColor="#FFFFFFFF" android:textSize="14sp"
+            android:fontFamily="@font/outfit" android:textStyle="bold" android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

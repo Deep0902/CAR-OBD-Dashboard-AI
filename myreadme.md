@@ -226,3 +226,59 @@ skipped and listed. Imported trips are marked "Imported" and have no second-by-s
   app (`CarDashScreen`, shown for Play installs) opens directly on the Dashboard too.
   Workaround: Android Auto settings on the phone → **Customise launcher** → move Kushaq OBD to the top.
 
+
+## v1.12
+
+- **Engine off:** once the car stops answering (ignition off, link lost) or a reading is more than 15 s
+  old, engine speed, road speed, engine load and airflow read **0** in the app and on Android Auto
+  instead of the last value. Temperatures and battery keep their last reading.
+- **Android Auto tile order:** Speed, Mileage, Distance, Engine rpm, then Fuel, Engine temp, Battery,
+  Engine time, Trip.
+- **Trip details:** a *Where the time went* bar shows driving vs idling time.
+- **Experimental:** *Under the Hood* is now the first sub-tab and opens by default; *Hidden Data* second.
+- **Home-screen widgets** (phone only; long-press the home screen → Widgets → Kushaq OBD):
+  - **Trip status** (4×1): whether a trip is running, its time, distance and mileage, and an **End
+    trip** button. Without a trip it says so (and whether trips start by themselves).
+  - **Car info** (4×2): odometer, fuel left with a level bar, and average mileage over all saved
+    trips, plus the connection state.
+  - The app's service redraws them every few seconds while it runs; when the app is stopped they keep
+    the last values and show *App closed*. Tapping a widget opens the app.
+
+## v1.13
+
+- **Trips screen:** three tabs, *Trips* (tracking mode, this trip's distance/time/cost, where the time
+  went), *Mileage* (trip average, mileage now, fuel burn, fill-up calibration) and *Past Trips*. The
+  **Start trip / End trip** button sits above the tabs, full width.
+- **All trips summary:** Total Distance, Average Mileage, Fuel Used and Total Cost in a 2 × 2 grid.
+- **Light theme is the default.** The Theme button in My Car still switches to dark and remembers it.
+  The widgets use the light theme too.
+- **Car info widget:** a 2 × 2 grid of stat boxes (Odometer, Fuel with level bar, Avg mileage,
+  Range left ≈ fuel × average mileage) that fills the widget; it can be resized smaller.
+- **Android Auto dashboard (My Car):** switch each tile on or off and move it up or down. Saved in
+  the app's settings (`aa_tiles`); the car screen picks it up within a few seconds. At least one tile
+  stays on; *Reset to default* restores Speed, Mileage, Distance, Engine rpm, Fuel, Engine temp,
+  Battery, Engine time, Trip.
+
+## v1.14
+
+- **Trips screen back to two tabs:** *Past Trips* (first, opens by default) and *Mileage*, which has
+  Trip tracking at the top, then the trip average, mileage and trip stats, where the time went and
+  the fill-up calibration. Start trip / End trip stays full width above the tabs.
+- **Car info widget fixed:** it showed "Can't load widget" because its layout used a `Space` view,
+  which home-screen widgets don't allow. Gaps are now margins.
+
+## v1.15
+
+- **Your data (My Car):** *Export all data* (ZIP) now also contains the chosen car (`active.txt`) and a
+  `kushaq-export.json` manifest with the fuel level, odometer and settings at export time. Fuel and
+  odometer are written to disk just before exporting, so the ZIP is never up to 30 s stale.
+- **Import data (ZIP)** replaces *This drive (CSV)*: restores a backup made with Export all data. Files
+  in the backup replace the same files here (settings, Android Auto tiles, fuel & odometer, car
+  profile, last trip); trips that exist only on this phone are kept. The app takes the restored data
+  into use at once and reloads. Refused while a trip is running, for files that aren't such a backup,
+  and for any path outside the data folders.
+- **Experimental:** a warning shows every time the section is opened (*Go back* / *I understand*).
+- **Fuel level and odometer from the car:** during a trip, hidden-data decoding reads only engine
+  values, so fuel level (PID 2F) and odometer (PID A6) were not read for up to an hour. They are now
+  read every 20 s in that mode too, which also fills them in on a fresh install as soon as the car
+  reports them.

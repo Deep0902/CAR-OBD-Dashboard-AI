@@ -261,6 +261,8 @@ details.more .grid{margin-top:12px}
 .trip-grid .card .v small{font:500 13px var(--sans);color:var(--muted);margin-left:4px}
 .split{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin-top:10px}
 .split i{display:block;height:100%}
+.td-split{margin-top:14px}
+.td-split .k{font:600 12px var(--sans);color:var(--muted)}
 /* cylinders */
 .cyls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
 .cyl{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:18px 12px}
@@ -491,6 +493,30 @@ section.pane{padding:16px 0 8px}
 .seg.lg{border-radius:28px;margin-bottom:11px}
 .seg.lg button{font-size:13px;padding:8px 14px;border-radius:24px}
 .segrow .tripBtn{flex:none}
+/* v1.13: the Trips screen's main action, full width above its tabs */
+.tripWide{display:flex;width:100%;justify-content:center;align-items:center;gap:8px;margin-top:16px;min-height:52px;border-radius:16px;font-size:16px;font-weight:700}
+.tripWide[hidden]{display:none}
+.tripWide:not(.primary){background:var(--deep);color:var(--deep-ink);border-color:var(--deep)}
+.aalist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.aarow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;background:var(--tint)}
+.aarow.off .aat{opacity:.55}
+.aat{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.aat b{font:600 14px var(--sans)}
+.aat span{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aamv{display:flex;gap:6px;flex:none}
+.aamv .btn{width:38px;height:38px;padding:0;justify-content:center;font-size:16px}
+.aamv .btn:disabled{opacity:.35}
+.aasw{position:relative;flex:none;width:42px;height:24px;cursor:pointer}
+.aasw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.aasw .knob{position:absolute;inset:0;border-radius:12px;background:var(--line-2);transition:background .2s}
+.aasw .knob::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .2s}
+.aasw input:checked + .knob{background:var(--hi-ink,#265c42)}
+.aasw input:checked + .knob::after{transform:translateX(18px)}
+.aasw input:focus-visible + .knob{outline:2px solid var(--ink);outline-offset:2px}
+.aasw input:disabled{cursor:not-allowed}
+.mets.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mets.g2 .met{padding:10px 12px}
+.mets.g2 .met b{font-size:19px}
 .tripBtn .dot{border-color:currentColor}
 
 /* page headings */
@@ -684,6 +710,7 @@ footer{border-top:0;justify-content:center;text-align:center;font-size:11px;padd
 .ask p{margin:0;font-size:13px;color:var(--muted)}
 .ask-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
 #askModal{z-index:80;align-items:center}
+#expModal{z-index:75;align-items:center}
 @media (prefers-reduced-motion: reduce){.fbar i{transition:none}.modal-box{animation:none}.enter{animation:none}.bnav-pill{transition:none}}
 
 </style>
@@ -712,6 +739,7 @@ footer{border-top:0;justify-content:center;text-align:center;font-size:11px;padd
     <div class="vh-photo"><img src="/static/kushaq.jpg" alt="Your car"></div>
   </section>
 
+  <button class="btn primary tripBtn tripWide" id="tripsTrip" hidden>Start trip</button>
   <div class="segrow" id="segrow"><div class="seg" id="seg" role="tablist"></div><span class="spacer"></span><button class="btn primary tripBtn" id="segTrip">Start trip</button></div>
   <div hidden><span id="ctLive"></span><span id="ctTrips"></span><span id="ctHealth"></span><span id="ctDecode"></span></div>
 
@@ -738,7 +766,7 @@ footer{border-top:0;justify-content:center;text-align:center;font-size:11px;padd
 
   <!-- TRIP -->
   <section class="pane" id="pane-trip">
-    <div class="phead"><h1>Mileage &amp; Trip</h1><p>Track distance, fuel use and efficiency for this drive.</p><div class="acts"><button class="btn primary tripBtn" id="tripBtn">Start trip</button></div></div>
+    <div class="phead"><h1>Mileage</h1><p>Track distance, fuel use and efficiency for this drive.</p></div>
     <div class="card panel" id="trackCard" style="margin-bottom:14px">
       <h3>Trip tracking</h3>
       <div class="modes" role="radiogroup" aria-label="Trip tracking">
@@ -777,6 +805,7 @@ footer{border-top:0;justify-content:center;text-align:center;font-size:11px;padd
     </div>
     <div class="toolbar"><span class="hint" id="tripSince"></span><span class="spacer"></span><button class="btn" id="tripReset" hidden>Start a new trip</button></div>
     <div class="trip-hero" id="tripHero"></div>
+    <div class="trip-grid" id="mileGrid"></div>
     <div class="trip-grid" id="tripGrid"></div>
     <div class="card panel" style="margin-top:14px"><h3>Where the time went <button class="i" data-info="timesplit"></button></h3><div id="tripSplit"></div></div>
     <div class="card panel" style="margin-top:14px"><h3>Make mileage exact with a fill-up <button class="i" data-info="fillcal"></button></h3><div id="fillBox"></div></div>
@@ -846,12 +875,19 @@ footer{border-top:0;justify-content:center;text-align:center;font-size:11px;padd
       </form>
       <div class="form-actions"><button class="btn primary" type="submit" form="gaugeForm">Save</button><button class="btn" id="tankFull" type="button">Tank is full</button><span id="gaugeMsg"></span></div>
     </div>
+    <div class="card panel" style="margin-top:14px" id="aaPanel">
+      <h3>Android Auto dashboard</h3>
+      <p class="hint" style="margin:-6px 0 12px">Choose which tiles the car screen shows and in what order. Changes reach the car screen within a few seconds.</p>
+      <ol class="aalist" id="aaList"></ol>
+      <div class="form-actions"><button class="btn" id="aaReset" type="button">Reset to default</button><span id="aaMsg" class="hint"></span></div>
+    </div>
     <div class="card panel" style="margin-top:14px">
-      <h3>Export your data <button class="i" data-title="Export your data" data-text="Saves a copy of what the dashboard recorded. On the phone app you choose the folder and file name. Nothing is deleted from the app.">i</button></h3>
+      <h3>Your data <button class="i" data-title="Your data" data-text="Export saves a backup of everything the app recorded; on the phone you choose the folder and file name. Import restores such a backup, for example on a new phone or after reinstalling.">i</button></h3>
       <div class="exports">
-        <div class="exp"><b>Everything (ZIP)</b><span class="sub">All past trips, drive logs, fuel calibration and car settings. Good for backups. (Single trips: Past trips tab.)</span><a class="btn primary" href="/api/export" download>Export all data</a></div>
-        <div class="exp"><b>This drive (CSV)</b><span class="sub">Every reading from the current session, one row per value. Opens in Excel / Sheets.</span><a class="btn" href="/api/csv" download>Export this drive</a></div>
+        <div class="exp"><b>Export everything (ZIP)</b><span class="sub">All past trips, fuel level and odometer, drive logs, fuel calibration, car and app settings. Good for backups. (Single trips: Past Trips tab.)</span><a class="btn primary" href="/api/export" download>Export all data</a></div>
+        <div class="exp"><b>Import data (ZIP)</b><span class="sub">Restore a backup made with Export all data. Trips from the backup are added; settings, fuel and odometer are replaced.</span><button class="btn" id="importZipBtn" type="button">Import data</button><input type="file" id="importZip" accept=".zip,application/zip,application/x-zip-compressed" hidden></div>
       </div>
+      <div class="hint" id="importZipMsg" style="margin-top:10px" role="status"></div>
     </div>
     <h2 class="grp" style="margin-top:28px">Computers found in this car <button class="i" data-info="modules"></button></h2>
     <div class="mods" id="modGrid"></div>
@@ -959,6 +995,11 @@ footer{border-top:0;justify-content:center;text-align:center;font-size:11px;padd
 <div class="modal" id="askModal" role="alertdialog" aria-modal="true" aria-labelledby="askTitle"><div class="card modal-box ask">
   <b id="askTitle">Delete this trip?</b><p id="askText"></p>
   <div class="ask-acts"><button class="btn" id="askNo">Cancel</button><button class="btn danger" id="askYes">Delete</button></div></div></div>
+
+<div class="modal" id="expModal" role="alertdialog" aria-modal="true" aria-labelledby="expTitle" aria-describedby="expText"><div class="card modal-box ask">
+  <b id="expTitle"><span aria-hidden="true">⚠️ </span>Experimental features</b>
+  <p id="expText">The tools in this section are still being developed and may not work as expected. Please don't experiment with or change anything here unless you understand what it does.</p>
+  <div class="ask-acts"><button class="btn" id="expBack">Go back</button><button class="btn primary" id="expOk">I understand</button></div></div></div>
 
 <nav class="bnav" id="bnav" aria-label="Sections">
   <span class="bnav-pill" id="bnavPill" aria-hidden="true"></span>
@@ -1146,15 +1187,17 @@ const ib = (key) => `<button class="i" data-info="${esc(key)}" aria-label="What 
 // ------------------------------------------------------------------ theme
 (function(){
   let t = null;
-  try { t = localStorage.getItem("obd-theme"); } catch(e){}
+  // Light is the default (v1.13). A choice made with the Theme button is remembered; the older
+  // "obd-theme" key followed the phone's dark mode, so it is no longer read.
+  try { t = localStorage.getItem("obd-theme2"); } catch(e){}
   const qt = new URLSearchParams(location.search).get("theme");
   if (qt === "light" || qt === "dark") t = qt;
-  if (t) document.documentElement.dataset.theme = t;
+  document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
   $("themeBtn").onclick = () => {
     const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     const nx = cur === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = nx;
-    try { localStorage.setItem("obd-theme", nx); } catch(e){}
+    try { localStorage.setItem("obd-theme2", nx); } catch(e){}
     themeLbl(); syncBars();
     redrawAll();
   };
@@ -1543,7 +1586,7 @@ document.querySelectorAll(".tripBtn").forEach(btn => btn.onclick = async () => {
 function renderTripBtn(t){
   if (!t) return;
   const html = t.active ? `<span class="dot on pulse"></span>End trip · ${dur(Date.now()/1000 - t.started)}` : "Start trip";
-  document.querySelectorAll(".tripBtn").forEach(b => { b.className = "btn tripBtn" + (t.active ? "" : " primary"); setHTML(b, html); });
+  document.querySelectorAll(".tripBtn").forEach(b => { b.classList.toggle("primary", !t.active); b.classList.toggle("on-trip", !!t.active); setHTML(b, html); });
 }
 function renderTrip(t){
   if (!t) return;
@@ -1556,19 +1599,21 @@ function renderTrip(t){
   cuBind($("tripHero"));
   const sm = (k, v, u, sub) => `<div class="card"><div class="k">${k}</div><div class="v">${v}<small>${u}</small></div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
   const ml = t.fuel_l < 1;
-  setHTML($("tripGrid"),
+  setHTML($("mileGrid"),
     sm("Mileage now", t.kmpl_now != null ? cuh("t-now", t.kmpl_now, 1) : (t.lph != null ? "idle" : "—"), t.kmpl_now != null ? "km/L" : "") +
+    sm("Burning now", t.lph != null ? cuh("t-lph", t.lph, 1) : "—", t.lph != null ? "L/h" : "", lp100 ? `${lp100} L/100 km on average` : "") +
     sm("Fuel used", ml ? cuh("t-fml", t.fuel_l * 1000, 0) : cuh("t-fl", t.fuel_l, 2), ml ? "ml" : "L") +
+    sm("Spent standing still", esc(cur) + ((t.idle_fuel_l || 0) * t.price).toFixed(2), "", `${dur(t.idle_s)} idling`));
+  cuBind($("mileGrid"));
+  setHTML($("tripGrid"),
     sm("Distance", cuh("t-km", t.distance_km, 2), "km") +
     sm("Engine on", dur(t.engine_s), "") +
     sm("Trip cost", esc(cur) + cuh("t-cost", t.cost, t.cost < 10 ? 2 : 0), "") +
-    sm("Burning now", t.lph != null ? cuh("t-lph", t.lph, 1) : "—", t.lph != null ? "L/h" : "", lp100 ? `${lp100} L/100 km on average` : "") +
     sm("Top speed", cuh("t-top", Math.round(t.max_speed), 0), "km/h") +
     sm("Highest rpm", cuh("t-rpm", Math.round(t.max_rpm), 0), "rpm") +
     sm("0–60 km/h best", t.best_0_60 != null ? t.best_0_60.toFixed(1) : "—", t.best_0_60 != null ? "s" : "") +
     sm("0–100 km/h best", t.best_0_100 != null ? t.best_0_100.toFixed(1) : "—", t.best_0_100 != null ? "s" : "") +
-    sm("Hottest engine", t.max_coolant != null ? Math.round(t.max_coolant) : "—", "°C") +
-    sm("Spent standing still", esc(cur) + ((t.idle_fuel_l || 0) * t.price).toFixed(2), "", `${dur(t.idle_s)} idling`));
+    sm("Hottest engine", t.max_coolant != null ? Math.round(t.max_coolant) : "—", "°C"));
   cuBind($("tripGrid"));
   const tot = Math.max(1, t.moving_s + t.idle_s), mv = t.moving_s / tot * 100;
   setHTML($("tripSplit"), `<div class="split"><i style="width:${mv.toFixed(1)}%;background:var(--ink)"></i><i style="width:${(100 - mv).toFixed(1)}%;background:color-mix(in srgb,var(--ink) 25%,transparent)"></i></div>
@@ -1618,6 +1663,28 @@ $("autoReqs").addEventListener("click", (e) => {
   if (b && window.KushaqApp && KushaqApp.allowBackground) KushaqApp.allowBackground();
 });
 document.addEventListener("visibilitychange", () => { trackSig = null; });   // re-check after Android's prompt
+
+// ------------------------------------------------------------------ import data (ZIP backup)
+$("importZipBtn").onclick = () => $("importZip").click();
+$("importZip").onchange = async (e) => {
+  const f = e.target.files && e.target.files[0], msg = $("importZipMsg");
+  e.target.value = "";
+  if (!f) return;
+  if (!/\.zip$/i.test(f.name) && !/zip/.test(f.type)){ msg.textContent = "Choose the .zip file made with Export all data."; return; }
+  if (f.size > 300e6){ msg.textContent = "That file is too big (over 300 MB)."; return; }
+  const ok = await ask("Import this backup?", `${f.name}: settings, car details, fuel level and odometer will be replaced by the backup's. Trips in the backup are added; trips only on this phone stay.`, "Import", true);
+  if (!ok) return;
+  msg.textContent = "Importing…"; $("importZipBtn").disabled = true;
+  try {
+    const r = await fetch("/api/import", {method:"POST", headers:{"Content-Type":"application/zip"}, body: await f.arrayBuffer()});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "The app's engine didn't accept the file.");
+    msg.textContent = `Imported ${j.trips} trip${j.trips === 1 ? "" : "s"}` +
+      (j.odo_km != null ? `, odometer ${nf(j.odo_km, 0)} km` : "") + (j.fuel_l != null ? `, fuel ${nf(j.fuel_l, 1)} L` : "") + ". Reloading…";
+    setTimeout(() => location.reload(), 1600);
+  } catch(err){ msg.textContent = "Nothing imported. " + (err.message || ""); }
+  $("importZipBtn").disabled = false;
+};
 
 // ------------------------------------------------------------------ import trips (CSV)
 $("importBtn").onclick = () => $("importFile").click();
@@ -1675,10 +1742,11 @@ function sumTrips(list){
 function sumCard(el, title, list, key){
   const t = sumTrips(list);
   setHTML(el, `<div class="hd"><b>${esc(title)}</b><span>${cuh(key + "n", t.n, 0)} trip${t.n === 1 ? "" : "s"}</span></div>
-    <div class="mets"><div class="met"><span>Average Mileage</span><b>${t.kmpl == null ? "—" : cuh(key + "k", t.kmpl, 1) + " km/L"}</b></div>
+    <div class="mets g2"><div class="met"><span>Total Distance</span><b>${cuh(key + "d", t.km, 1)} km</b></div>
+      <div class="met"><span>Average Mileage</span><b>${t.kmpl == null ? "—" : cuh(key + "k", t.kmpl, 1) + " km/L"}</b></div>
       <div class="met"><span>Fuel Used</span><b>${cuh(key + "f", t.fuel, 2)} L</b></div>
       <div class="met"><span>Total Cost</span><b>${t.cost > 0 ? esc(t.cur) + cuh(key + "c", t.cost, 0) : "—"}</b></div></div>
-    <div class="note">${t.cost > 0 ? `${nf(t.km, 1)} km driven · fuel and cost are estimates from engine data.` : "Set a fuel price in My Car to show costs."}</div>`);
+    <div class="note">${t.cost > 0 ? "Fuel and cost are estimates from engine data." : "Set a fuel price in My Car to show costs."}</div>`);
   cuBind(el);
 }
 function renderTripList(){
@@ -1693,8 +1761,9 @@ $("tripList").onclick = (e) => {
 };
 // delete a trip: asks first; the server moves the file to trips/deleted/ (kept as a backup copy)
 let askResolve = null;
-function ask(title, text, yes){
+function ask(title, text, yes, safe){
   $("askTitle").textContent = title; $("askText").textContent = text; $("askYes").textContent = yes;
+  $("askYes").className = "btn " + (safe ? "primary" : "danger");
   $("askModal").classList.add("show"); document.body.classList.add("locked");
   setTimeout(() => $("askNo").focus(), 30);
   return new Promise(r => askResolve = r);
@@ -1789,6 +1858,7 @@ $("tripModal").addEventListener("click", (e) => {
 // Back (Android button / gesture, or Escape): close the top overlay instead of leaving the app.
 // MainActivity calls kushaqBack() first and only leaves when it returns false.
 window.kushaqBack = () => {
+  if ($("expModal").classList.contains("show")){ expLeave(); return true; }
   if ($("askModal").classList.contains("show")){ closeAsk(false); return true; }
   if ($("tripModal").classList.contains("show")){ closeTrip(); return true; }
   if (tipEl){ tipEl.remove(); tipEl = null; if (tipBtn){ tipBtn.classList.remove("open"); tipBtn = null; } return true; }
@@ -1803,6 +1873,15 @@ const CHARTS = [
   {k:"THROTTLE_POS", label:"Throttle opening", unit:"%", d:0},
   {k:"TIMING_ADVANCE", label:"Spark timing", unit:"°", d:1},
 ];
+// Moving vs standing still (engine running): one bar, as on the live trip card.
+function tdSplit(s){
+  const mv = s.moving_s || 0, id = s.idle_s || 0;
+  if (mv + id <= 0) return "";
+  const p = mv / (mv + id) * 100;
+  return `<div class="td-split"><div class="k">Where the time went</div>
+    <div class="split" role="img" aria-label="Moving ${dur(mv)}, standing still ${dur(id)}"><i style="width:${p.toFixed(1)}%;background:var(--ink)"></i><i style="width:${(100 - p).toFixed(1)}%;background:color-mix(in srgb,var(--ink) 25%,transparent)"></i></div>
+    <div class="hint" style="margin-top:8px;display:flex;justify-content:space-between;gap:10px"><span>Driving ${dur(mv)} (${Math.round(p)}%)</span><span style="text-align:right">Idling ${dur(id)} (${Math.round(100 - p)}%)</span></div></div>`;
+}
 function renderTripDetail(){
   const d = tripDoc; if (!d) return;
   const s = d.summary || {}, h = d.highlights || {}, cur = s.currency || "", t0 = d.started;
@@ -1830,6 +1909,7 @@ function renderTripDetail(){
     <p class="td-date">${fmtMD(d.started)} · ${fmtHM(d.started)}${d.imported ? `<span class="tag">Imported</span>` : ""}</p>
     <p class="td-time">${fmtHM(d.started)}–${fmtHM(d.ended)} · ${mins(d.ended - d.started)} · ${fmtDate(d.started)}</p>
     <div>${rows.map(([k, v]) => `<div class="kvr"><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join("")}</div>
+    ${tdSplit(s)}
     <div class="td-acts"><a class="btn" href="/api/trips/${encodeURIComponent(d.id)}.csv" download>Export this trip</a><button class="btn del" data-del="${esc(d.id)}">Delete trip</button></div>
     <div class="td-more">
     ${!(d.series && d.series.t && d.series.t.length) ? `<div class="card panel empty" style="margin-top:12px">No second-by-second data for this trip${d.imported ? " (it was imported from a CSV file)" : ""}.</div>` : ""}
@@ -1957,6 +2037,64 @@ function renderHood(s){
 }
 
 // ------------------------------------------------------------------ fuel left + odometer
+// ------------------------------------------------------------------ Android Auto dashboard (My Car)
+const AA_INFO = {
+  speed: ["Speed", "km/h, or connection status"],
+  mileage: ["Mileage", "km/L right now"],
+  distance: ["Distance", "this trip"],
+  rpm: ["Engine speed", "rpm"],
+  fuel: ["Fuel", "litres left, with a level bar"],
+  coolant: ["Engine temperature", "°C"],
+  battery: ["Battery", "volts"],
+  engine_time: ["Engine time", "this trip"],
+  trip: ["Trip cost", "fuel cost of this trip"],
+};
+let aaTiles = null, aaBusy = false, aaSig = "";
+function renderAA(s){
+  if (aaBusy) return;
+  const t = s.settings && s.settings.aa_tiles; if (!t) return;
+  const sig = JSON.stringify(t); if (sig === aaSig) return;
+  aaSig = sig; aaTiles = t.map(x => ({...x})); drawAA();
+}
+function drawAA(){
+  const n = aaTiles.length, ons = aaTiles.filter(x => x.on).length;
+  setHTML($("aaList"), aaTiles.map((x, i) => {
+    const [name, sub] = AA_INFO[x.id] || [x.id, ""];
+    return `<li class="aarow ${x.on ? "" : "off"}">
+      <label class="aasw"><input type="checkbox" data-aa-on="${i}" ${x.on ? "checked" : ""} ${x.on && ons === 1 ? "disabled" : ""} aria-label="Show ${esc(name)}"><span class="knob"></span></label>
+      <div class="aat"><b>${esc(name)}</b><span>${esc(sub)}</span></div>
+      <div class="aamv"><button class="btn" data-aa-mv="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(name)} up">↑</button><button class="btn" data-aa-mv="${i}" data-d="1" ${i === n - 1 ? "disabled" : ""} aria-label="Move ${esc(name)} down">↓</button></div></li>`;
+  }).join(""));
+}
+let aaTimer = 0;
+function saveAA(reset){
+  aaBusy = true; $("aaMsg").textContent = "Saving…";
+  clearTimeout(aaTimer);
+  aaTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/settings/aa_tiles", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(reset ? {reset:true} : {tiles: aaTiles})});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "");
+      aaTiles = j.tiles; aaSig = JSON.stringify(j.tiles); drawAA();
+      $("aaMsg").textContent = "Saved. The car screen updates in a few seconds.";
+    } catch(e){ $("aaMsg").textContent = "Couldn't save. " + (e.message || "Try again."); }
+    aaBusy = false;
+  }, 350);
+}
+$("aaList").addEventListener("change", (e) => {
+  const i = e.target.dataset.aaOn; if (i == null) return;
+  aaTiles[+i].on = e.target.checked; drawAA(); saveAA();
+});
+$("aaList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-aa-mv]"); if (!b) return;
+  const i = +b.dataset.aaMv, j = i + +b.dataset.d;
+  if (j < 0 || j >= aaTiles.length) return;
+  [aaTiles[i], aaTiles[j]] = [aaTiles[j], aaTiles[i]]; drawAA(); saveAA();
+  const nb = document.querySelector(`[data-aa-mv="${j}"][data-d="${b.dataset.d}"]`) || document.querySelector(`[data-aa-mv="${j}"]`);
+  if (nb && !nb.disabled) nb.focus();
+});
+$("aaReset").onclick = () => saveAA(true);
+
 function renderGauges(s){
   const g = s.gauges || {}, c = s.conn || {}, linked = c.status === "connected", tank = g.tank_l || 50;
   $("tankVal").textContent = nf(tank, 0);
@@ -2119,12 +2257,12 @@ function renderBrand(s){
 // ------------------------------------------------------------------ main loop
 const SCREENS = {
   home: [["live", "Live Readings"], ["health", "Health Check"]],
-  trips: [["trip", "Mileage & Trip"], ["history", "Past Trips"]],
-  exp: [["decode", "Hidden Data"], ["hood", "Under the Hood"]],
+  trips: [["history", "Past Trips"], ["trip", "Mileage"]],
+  exp: [["hood", "Under the Hood"], ["decode", "Hidden Data"]],
   car: [["car", "My Car"]],
 };
 const screenOf = (t) => Object.keys(SCREENS).find(k => SCREENS[k].some(x => x[0] === t)) || "home";
-const lastSub = {home: "live", trips: "trip", exp: "decode", car: "car"};
+const lastSub = {home: "live", trips: "history", exp: "hood", car: "car"};
 let activeScreen = null, prevTab = null;
 const SCR_ORDER = ["home", "trips", "exp", "car"];
 function animIn(el, dx){
@@ -2142,6 +2280,18 @@ function movePill(){
 }
 
 document.addEventListener("animationend", (e) => { if (e.animationName === "paneIn") e.target.classList.remove("enter"); });
+// Experimental: warn every time the section is opened.
+let expFrom = "home";
+function expWarn(from){
+  expFrom = from === "exp" ? "home" : from;
+  $("expModal").classList.add("show"); document.body.classList.add("locked");
+  setTimeout(() => $("expOk").focus(), 30);
+}
+function expClose(){ $("expModal").classList.remove("show"); document.body.classList.remove("locked"); }
+function expLeave(){ expClose(); selectTab(lastSub[expFrom] || "live"); }
+$("expOk").onclick = expClose;
+$("expBack").onclick = expLeave;
+$("expModal").addEventListener("click", (e) => { if (e.target === $("expModal")) expLeave(); });
 function selectTab(t){
   if (!document.getElementById("pane-" + t)) t = "live";
   const scr = screenOf(t), newScreen = scr !== activeScreen;
@@ -2152,11 +2302,13 @@ function selectTab(t){
   $("seg").hidden = tabs.length < 2;
   $("vehHero").hidden = scr !== "home";
   $("segTrip").hidden = scr !== "home";
+  $("tripsTrip").hidden = scr !== "trips";
   $("segrow").hidden = tabs.length < 2 && scr !== "home";
   document.querySelectorAll("#bnav button").forEach(b => { b.classList.toggle("on", b.dataset.screen === scr); b.setAttribute("aria-current", b.dataset.screen === scr ? "page" : "false"); });
   const prev = prevTab;
   document.querySelectorAll("section.pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + t));
   if (newScreen) window.scrollTo(0, 0);
+  if (newScreen && scr === "exp") expWarn(prev ? screenOf(prev) : "home");
   // slide in from the side you're moving towards (bottom bar order, then sub-tab order)
   if (prev && prev !== t){
     const oi = SCR_ORDER.indexOf(screenOf(prev)), ni = SCR_ORDER.indexOf(scr);
@@ -2164,6 +2316,7 @@ function selectTab(t){
     animIn($("pane-" + t), dx);
     if (newScreen && scr === "home") animIn($("vehHero"), dx);
     if (newScreen) animIn($("segrow"), dx);
+    if (newScreen && scr === "trips") animIn($("tripsTrip"), dx);
   }
   prevTab = t;
   movePill();
@@ -2184,7 +2337,7 @@ function render(s){
   raf = requestAnimationFrame(() => {
     raf = 0;
     const live = {}; s.live.forEach(r => live[r.name] = r);
-    renderBrand(s); renderConn(s.conn); renderTripBtn(s.trip); renderGauges(s);
+    renderBrand(s); renderConn(s.conn); renderTripBtn(s.trip); renderGauges(s); renderAA(s);
     if (activeTab === "live") renderHero(live);
     $("ctLive").textContent = s.live.length || "";
     if (activeTab === "live"){ renderCyls($("cylsHome"), s); renderLive(s.live, s.derived || [], s.info || {}); }

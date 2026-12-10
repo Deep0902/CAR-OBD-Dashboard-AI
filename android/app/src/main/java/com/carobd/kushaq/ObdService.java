@@ -98,6 +98,23 @@ public class ObdService extends Service {
             py.start();
         }
         ui.post(refresher);
+        startWidgetLoop();
+    }
+
+    // Home-screen widgets: redraw every few seconds while the app runs (only if any widget is placed).
+    private volatile boolean widgetsOn;
+    private void startWidgetLoop() {
+        if (widgetsOn) return;
+        widgetsOn = true;
+        Thread w = new Thread(() -> {
+            int n = 0;
+            while (widgetsOn) {
+                try { Widgets.refresh(this, n++ % 20 == 0); } catch (Exception ignored) { }
+                try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
+            }
+        }, "widgets");
+        w.setDaemon(true);
+        w.start();
     }
 
     private void runPython(File dataDir, File logs) {
@@ -183,6 +200,8 @@ public class ObdService extends Service {
 
     private void shutdown() {
         ui.removeCallbacks(refresher);
+        widgetsOn = false;
+        new Thread(() -> Widgets.offline(this)).start();
         if (bridge != null) bridge.stop();
         if (wake != null && wake.isHeld()) wake.release();
         stopForeground(true);
@@ -195,6 +214,7 @@ public class ObdService extends Service {
     @Override
     public void onDestroy() {
         current = null;
+        widgetsOn = false;
         ui.removeCallbacks(refresher);
         if (bridge != null) bridge.stop();
         if (wake != null && wake.isHeld()) wake.release();
